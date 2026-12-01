@@ -278,6 +278,21 @@ meteorology:
     metadata_filename: metadata.json
     filenames: {}
     
+# TOPOGRAPHIC FEATURES
+static_topography:
+  dem: static/tsf_dem.tif
+
+  pi_window_size: 3
+
+  results:
+    output_dir: "results/static_features"
+    raster_format: GTiff
+    metadata_filename: "metadata.json"
+
+    filenames:
+      dem: "dem.tif"
+      slope: "slope.tif"
+      pi: "pi.tif"
 
 
 # PREPROCESSING
