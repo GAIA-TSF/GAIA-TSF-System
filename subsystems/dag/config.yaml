@@ -44,7 +44,7 @@ slope_stability:
   inputs:
     los:
       directory: "inputs/los"
-      filename_pattern: "tsf_los_*.tif"
+      filename_pattern: "los_*.tif"
   static:
     tsf_mask: "static/tsf_mask.tif"
     # Optional stable area for diagnostics. DPR cumulative LOS is unchanged
@@ -64,7 +64,7 @@ slope_stability:
       # end_date: "2018-12-31"
       # Jagersfontein: failure 
       start_date: "2015-01-01"
-      end_date: "2022-08-10"
+      end_date: "2018-02-25"
 
 
     cumulative_los: false
@@ -273,7 +273,7 @@ meteorology:
     temp_7d_mean: true
 
   results:
-    output_dir: results/meteo
+    output_dir: results/meteo_features
     raster_format: GTiff
     metadata_filename: metadata.json
     filenames: {}
@@ -281,11 +281,10 @@ meteorology:
 # TOPOGRAPHIC FEATURES
 static_topography:
   dem: static/tsf_dem.tif
-
   pi_window_size: 3
 
   results:
-    output_dir: "results/static_features"
+    output_dir: "results/features"
     raster_format: GTiff
     metadata_filename: "metadata.json"
 

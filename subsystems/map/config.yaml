@@ -34,16 +34,26 @@ datasets:
     # Cumulative LOS displacement (DPR input, unchanged). DAG writes it with
     # slope_stability.results.temporal_features.current:
     #   {enabled: true, features: [cumulative_los]}
-    target_feature: los
+    target_feature: cumulative_los_current
     target_variable: los
     target_units: mm
     features:
+      - cumulative_los_current
+      # Deformation dynamics
       - velocity_lag1
       - velocity_lag2
       - velocity_lag3
       - acceleration_lag1
       - acceleration_lag2
       - acceleration_lag3
+      # Meteorological context
+      # - precip_7d
+      # - temperature_mean
+      # - temp_7d_mean
+      # Topographic context
+      # - dem
+      # - slope
+      # - pi # Topographic Position Index 
     calibration_spatial_selection:
       # configured_mask: train on stable_file (or mask_file below).
       # temporal_std: pixels of mask_file whose std_feature std over the
@@ -63,9 +73,9 @@ datasets:
     temporal_windows:
       calibration:
         start_date: '2015-01-01'
-        end_date: '2018-02-25'       # end is exclusive: last origin is 2018-12-10, before the rainfall
+        end_date: '2017-01-01'       # end is exclusive: last origin is 2018-12-10, before the rainfall
       monitoring:
-        start_date: '2015-01-01'
+        start_date: '2016-01-01'
         end_date: '2018-02-25'
 
   amd_dataset:
@@ -95,19 +105,6 @@ datasets:
         start_date: '2020-02-08'
         end_date: '2020-12-28'
 
-
-# METEOROLOGICAL FEATURES
-meteorology:
-  inputs:
-    table:
-      path: inputs/meteodata.csv
-      date_column: date
-      columns:
-        precipitation: precipitation
-        temperature_mean: temperature_mean
-        temperature_min: temperature_min
-        temperature_max: temperature_max
-
   feature_engineering:
     precip_7d: true
     temperature_mean: true
@@ -126,7 +123,7 @@ models:
     n_estimators: 200
     max_depth: 20
     random_state: 42
-    n_jobs: 7
+    n_jobs: 18
   lstm:
     hidden_size: 64
     num_layers: 2
@@ -147,9 +144,10 @@ tuning:
   max_candidates: 12  # random subset of the grid when it is larger
   search:
     trf:
-      max_depth: [10, 20, null]
-      min_samples_leaf: [1, 5, 20]
+      max_depth: [10, 20, 50, 100, null]
+      min_samples_leaf: [1, 2, 3, 5]
       max_features: [1.0, 0.5]
+      n_estimators: [100, 200] 
     lstm:
       look_back: [6, 12]
       hidden_size: [32, 64]
