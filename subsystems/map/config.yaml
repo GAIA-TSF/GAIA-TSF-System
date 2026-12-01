@@ -27,14 +27,15 @@ datasets:
     kv: slope
     # Synthetic: tsf_experiments/slope_synthetic_western_platinum_external_trigger
     # Cadia: tsf_experiments/slope_monitoring_cadia
-    experiment_dir: /home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_synthetic_western_platinum_external_trigger
+    # experiment_dir: /home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_synthetic_western_platinum_external_trigger
+    experiment_dir: /home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_cadia
     mask_file: tsf_mask.tif
     # stable_file: tsf_stable.tif
     # Cumulative LOS displacement (DPR input, unchanged). DAG writes it with
     # slope_stability.results.temporal_features.current:
     #   {enabled: true, features: [cumulative_los]}
-    target_feature: cumulative_los_current
-    target_variable: cumulative_los
+    target_feature: los
+    target_variable: los
     target_units: mm
     features:
       - velocity_lag1
@@ -61,11 +62,11 @@ datasets:
       test_ratio: 0.15
     temporal_windows:
       calibration:
-        start_date: '2017-01-01'
-        end_date: '2018-12-22'       # end is exclusive: last origin is 2018-12-10, before the rainfall
+        start_date: '2015-01-01'
+        end_date: '2018-02-25'       # end is exclusive: last origin is 2018-12-10, before the rainfall
       monitoring:
-        start_date: '2018-12-22'
-        end_date: '2020-12-23'
+        start_date: '2015-01-01'
+        end_date: '2018-02-25'
 
   amd_dataset:
     kv: amd
@@ -93,6 +94,31 @@ datasets:
       monitoring:
         start_date: '2020-02-08'
         end_date: '2020-12-28'
+
+
+# METEOROLOGICAL FEATURES
+meteorology:
+  inputs:
+    table:
+      path: inputs/meteodata.csv
+      date_column: date
+      columns:
+        precipitation: precipitation
+        temperature_mean: temperature_mean
+        temperature_min: temperature_min
+        temperature_max: temperature_max
+
+  feature_engineering:
+    precip_7d: true
+    temperature_mean: true
+    temp_7d_mean: true
+    cold_regions:
+      enabled: false
+  results:
+    output_dir: results/meteo
+    raster_format: GTiff
+    metadata_filename: metadata.json
+    filenames: {}
 
 models:
   constant: {}  # persistence: last valid target value at the origin
