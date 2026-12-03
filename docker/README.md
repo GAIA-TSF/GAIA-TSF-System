@@ -72,7 +72,7 @@ of the user's shell settings. The filesystem must support POSIX ACLs
 Run commands in the container under your own UID and the shared group:
 
 ```sh
-docker exec -it -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
+GAIA_GROUP=<group name> ; docker exec -it -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
     gaiatesting python3 ...
 ```
 
