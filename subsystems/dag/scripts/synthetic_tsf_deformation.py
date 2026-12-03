@@ -142,19 +142,38 @@ class SimulationContext:
 
 ### SETUP ###
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--config', type=Path, default=CONFIG_FILE)
-    parser.add_argument('--scenario')
-    parser.add_argument(
-        '--output-root',
+    # --config is parsed first: the available scenarios are defined there.
+    config_parser = argparse.ArgumentParser(add_help=False)
+    config_parser.add_argument(
+        '--config',
         type=Path,
-        help='Output parent directory (default: project data_dir())',
+        default=CONFIG_FILE,
+        help='Simulator settings file (default: %(default)s)',
+    )
+    known, _ = config_parser.parse_known_args(argv)
+    settings = SettingsReader(known.config)
+
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        parents=[config_parser],
     )
     parser.add_argument(
         '--project',
         type=Path,
         help='Path to project config.yaml providing AOI, CRS and TSF '
-        'mask (required in polygon mode)',
+        'masks (required in polygon mode)',
+    )
+    parser.add_argument(
+        '--scenario',
+        choices=list(settings['scenarios']),
+        default=settings['active_scenario'],
+        help='Deformation scenario (default: %(default)s)',
+    )
+    parser.add_argument(
+        '--output-root',
+        type=Path,
+        help='Output parent directory (default: project data_dir())',
     )
     return parser.parse_args(argv)
 
@@ -1101,10 +1120,10 @@ def run(
 def main(argv=None):
     args = parse_args(argv)
     outdir = run(
-        args.config,
-        args.scenario,
-        args.output_root,
-        args.project,
+        config_path=args.config,
+        scenario_name=args.scenario,
+        output_root=args.output_root,
+        project_config_path=args.project,
     )
     print('Finished.')
     print(f'Output: {outdir.resolve()}')
