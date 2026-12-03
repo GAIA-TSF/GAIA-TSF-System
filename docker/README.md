@@ -76,6 +76,13 @@ docker exec -it -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
     gaiatesting python3 ...
 ```
 
+or using docker compose (from the `docker` directory):
+
+```sh
+docker compose exec -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
+    gaiatesting python3 ...
+```
+
 ### Checking / fixing permissions
 
 ```sh
