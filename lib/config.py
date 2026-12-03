@@ -343,10 +343,23 @@ class ProjectConfigReader(ConfigReader, YamlValidator):
 
 
 class SettingsReader(ConfigReader, YamlValidator):
-    """Get internal system settings."""
+    """Get internal settings.
 
-    def __init__(self):
-        ConfigReader.__init__(self, Path(__file__).parent.parent / 'config.yaml')
-        YamlValidator.__init__(self, {'storage': {'data_dir': None}})
+    By default the system settings (``config.yaml`` in the repository root) are
+    read; ``config_path`` selects another internal settings file instead, e.g.
+    a subsystem tool configuration.
+    """
+
+    def __init__(self, config_path: str | Path | None = None):
+        """Initialize settings reader.
+
+        :param config_path: path to settings file, None for system settings
+        """
+        if config_path is None:
+            ConfigReader.__init__(self, Path(__file__).parent.parent / 'config.yaml')
+            YamlValidator.__init__(self, {'storage': {'data_dir': None}})
+        else:
+            ConfigReader.__init__(self, config_path)
+            YamlValidator.__init__(self, {})
 
         self.validate(dict(self))

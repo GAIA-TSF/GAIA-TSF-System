@@ -17,11 +17,8 @@
 active_scenario: external_trigger
 
 simulation:
-  # Parent only: the simulator appends the selected output_directory and inputs/.
-  output_root: /home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments
-  # Append the selected profile, e.g. slope_synthetic_western_platinum_no_failure.
-  # Existing names that already end in _<scenario> are not duplicated.
-  append_scenario_name: true
+  # Outputs go to <output root>/slope_synthetic_<scenario>; the output root is
+  # --output-root, defaulting to the project data_dir() (<storage.data_dir>/<site_id>).
   random_seed: 42             # Reproducible terrain, weather, and noise.
   start_date: "2017-01-01"    # UTC ISO-8601 date.
   duration_days: 1460         # Three years 1095; 2-5 years is typical for trend tests.
@@ -31,11 +28,12 @@ simulation:
   revisit_days: 12
 
 grid:
-  # Polygon mode derives CRS, bounds, width and height from the AOI GeoPackage.
-  # GeoTIFF storage remains rectangular, but pixels outside the AOI are nodata.
+  # Polygon mode requires --project (path to a project config.yaml);
+  # bounds, width and height come from the project AOI, reprojected
+  # to the project CRS. The deformation ROI is the project's masks.deformation_roi
+  # (falls back to masks.tsf_mask). GeoTIFF storage remains rectangular, but
+  # pixels outside the AOI are nodata.
   mode: polygon
-  aoi_file: /home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_western_platinum/static/aoi.gpkg
-  deformation_roi_file: /home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_western_platinum/static/roi_failure.gpkg
   pixel_size_m: 10
   all_touched: false          # Include pixels whose centres lie in polygons.
   # Gaussian transition applied to the failure ROI. At 10 m pixels, sigma=3
@@ -95,7 +93,6 @@ scenarios:
   # Spatial variation is limited to synthetic observation noise and coherence.
   no_failure:
     archetype: no_failure
-    output_directory: slope_synthetic_western_platinum # Base name; scenario is appended.
     fluctuation_amplitude_mm: 0.3        # Very-low annual stable fluctuation.
     # UPDATED from 120 days: annual deformation is now the primary component.
     primary_period_days: 365
@@ -107,8 +104,7 @@ scenarios:
   # Stable first year -> creep -> velocity increase -> acceleration -> failure.
   gradual_acceleration:
     archetype: gradual_acceleration
-    output_directory: slope_synthetic_western_platinum # Base name; scenario is appended.
-    # Used only in rectangular mode. Polygon mode uses deformation_roi_file.
+    # Used only in rectangular mode. Polygon mode uses the project deformation ROI.
     center_px: [75, 40]
     sigma_px: [5, 8]
     onset_day: 365             # One stable year establishes an SBAS baseline.
@@ -123,7 +119,6 @@ scenarios:
   # A local source enlarges and migrates northwest before reaching critical area.
   spatial_propagation:
     archetype: spatial_propagation
-    output_directory: slope_synthetic_western_platinum # Base name; scenario is appended.
     # Used only in rectangular mode. Polygon mode starts at the ROI centroid.
     initial_center_px: [75, 40]
     initiation_day: 500       # ~17 stable months before localization.
@@ -147,7 +142,6 @@ scenarios:
   # an instantaneous offset. The first event starts a persistent faster regime.
   external_trigger:
     archetype: externally_triggered
-    output_directory: slope_synthetic_western_platinum # Base name; scenario is appended.
     baseline_velocity_mm_per_day: -0.01   # ~-3.7 mm/year before triggering.
     post_trigger_velocity_mm_per_day: -0.60 # 25 # ~-91 mm/year initial critical rate.
     post_trigger_acceleration_mm_per_day2: -0.005 # -0.0005

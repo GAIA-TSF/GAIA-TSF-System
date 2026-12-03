@@ -18,16 +18,23 @@ Outputs:
 - Metadata CSV
 - Failure timeline CSV
 
+In polygon mode the AOI, metric CRS and deformation ROI (masks.deformation_roi,
+falling back to masks.tsf_mask) are read from a project config
+given by --project.
+
 Usage:
-python3 subsystems/dag/scripts/synthetic_tsf_deformation.py
+python3 subsystems/dag/scripts/synthetic_tsf_deformation.py \
+  --project /data/validation/projects/slope_monitoring_western_platinum/config.yaml
 
 Or override the configured scenario:
 
 python3 subsystems/dag/scripts/synthetic_tsf_deformation.py \
+  --project /data/validation/projects/slope_monitoring_western_platinum/config.yaml \
   --scenario spatial_propagation
 
 And possibly re-direct the outputs:
 python3 subsystems/dag/scripts/synthetic_tsf_deformation.py \
+  --project /data/validation/projects/slope_monitoring_western_platinum/config.yaml \
   --scenario external_trigger \
   --output-root /path/to/experiments
 """
@@ -43,15 +50,18 @@ import pandas as pd
 import yaml
 import geopandas as gpd
 import rasterio
-from pyproj import Transformer
+from pyproj import CRS, Transformer
 from rasterio.features import geometry_mask
 from rasterio.transform import Affine, from_origin
 from rasterio.warp import transform_geom
 from scipy.ndimage import gaussian_filter
 
+from lib.config import ProjectConfigReader, SettingsReader
+
 ### CONSTANTS ###
 
 CONFIG_FILE = Path(__file__).with_name('synthetic_tsf_config.yaml')
+OUTPUT_PREFIX = 'slope_synthetic'
 
 FAILURE_START_DAY = 730
 A_MAX = -0.10
@@ -135,15 +145,27 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=Path, default=CONFIG_FILE)
     parser.add_argument('--scenario')
-    parser.add_argument('--output-root', type=Path)
+    parser.add_argument(
+        '--output-root',
+        type=Path,
+        help='Output parent directory (default: project data_dir())',
+    )
+    parser.add_argument(
+        '--project',
+        type=Path,
+        help='Path to project config.yaml providing AOI, CRS and TSF '
+        'mask (required in polygon mode)',
+    )
     return parser.parse_args(argv)
 
 
-def _resolve_input_path(value, config_path):
-    path = Path(value).expanduser()
-    return (
-        path if path.is_absolute() else (config_path.resolve().parent / path).resolve()
-    )
+def _load_project(config, project_config_path=None):
+    """Return the project config (AOI, CRS, masks) or None."""
+    if not project_config_path:
+        if config['grid'].get('mode', 'rectangular') == 'polygon':
+            raise ValueError('Polygon mode requires a project; use --project')
+        return None
+    return ProjectConfigReader(project_config_path)
 
 
 def _read_geometries(path, target_crs=None):
@@ -162,25 +184,32 @@ def _read_geometries(path, target_crs=None):
     return frame.geometry.tolist(), frame.crs, tuple(frame.total_bounds)
 
 
-def _resolve_output_dir(config, scenario_name, scenario, config_path, output_root):
-    root = output_root or Path(config['simulation']['output_root'])
-    if not root.is_absolute():
-        root = (config_path.resolve().parent / root).resolve()
-    output_directory = scenario['output_directory']
-    if config['simulation'].get('append_scenario_name', True):
-        scenario_suffix = f'_{scenario_name}'
-        if not output_directory.endswith(scenario_suffix):
-            output_directory += scenario_suffix
-    return root / output_directory
+def _resolve_output_dir(scenario_name, output_root, project):
+    if output_root:
+        root = Path(output_root)
+    elif project:
+        root = project.data_dir()
+    else:
+        root = Path(SettingsReader()['storage']['data_dir'])
+    return root / f'{OUTPUT_PREFIX}_{scenario_name}'
 
 
-def _build_grid(grid_config, config_path):
+def _build_grid(grid_config, project):
     """Return CRS, grid size, bounds and AOI geometries for the configured mode."""
     pixel_size = grid_config['pixel_size_m']
     polygon_mode = grid_config.get('mode', 'rectangular') == 'polygon'
     if polygon_mode:
-        aoi_file = _resolve_input_path(grid_config['aoi_file'], config_path)
-        aoi_geometries, crs, source_bounds = _read_geometries(aoi_file)
+        # The project AOI is typically stored in WGS84; the grid is built in the
+        # project's metric CRS so pixel_size_m is meaningful.
+        crs = CRS.from_epsg(project.crs)
+        if crs.is_geographic:
+            raise ValueError(
+                f'Project CRS {crs} is geographic; use a metric CRS in '
+                f'{project.config_path}'
+            )
+        aoi = project.aoi(target_epsg=project.crs)
+        aoi_geometries = [aoi]
+        source_bounds = aoi.bounds
         left, bottom, right, top = source_bounds
         xmin = np.floor(left / pixel_size) * pixel_size
         ymax = np.ceil(top / pixel_size) * pixel_size
@@ -213,7 +242,19 @@ def _build_grid(grid_config, config_path):
     )
 
 
-def _build_masks(grid_config, config_path, crs, nx, ny, transform, aoi_geometries):
+def _deformation_roi_path(project):
+    """Project masks.deformation_roi, falling back to masks.tsf_mask."""
+    masks = project.masks if project['project'].get('masks') else {}
+    for key in ('deformation_roi', 'tsf_mask'):
+        if masks.get(key):
+            return Path(getattr(masks, key))
+    raise ValueError(
+        'No deformation ROI: set masks.deformation_roi or masks.tsf_mask in '
+        f'{project.config_path}'
+    )
+
+
+def _build_masks(grid_config, project, crs, nx, ny, transform, aoi_geometries):
     if aoi_geometries is None:
         aoi_mask = np.ones((ny, nx), dtype=bool)
         return aoi_mask, aoi_mask.copy()
@@ -225,7 +266,7 @@ def _build_masks(grid_config, config_path, crs, nx, ny, transform, aoi_geometrie
         invert=True,
         all_touched=all_touched,
     )
-    roi_path = _resolve_input_path(grid_config['deformation_roi_file'], config_path)
+    roi_path = _deformation_roi_path(project)
     roi_geometries, _, _ = _read_geometries(roi_path, crs)
     roi_mask = (
         geometry_mask(
@@ -258,10 +299,15 @@ def _build_roi_weight(grid_config, roi_mask, aoi_mask):
     return roi_weight
 
 
-def build_context(config_path, scenario_name=None, output_root=None):
+def build_context(
+    config_path,
+    scenario_name=None,
+    output_root=None,
+    project_config_path=None,
+):
     """Load configuration and derive the simulation grid, masks and paths."""
-    with config_path.open(encoding='utf-8') as stream:
-        config = yaml.safe_load(stream)
+    config = SettingsReader(config_path)
+    project = _load_project(config, project_config_path)
     scenario_name = scenario_name or config['active_scenario']
     if scenario_name not in config['scenarios']:
         raise ValueError(
@@ -269,9 +315,7 @@ def build_context(config_path, scenario_name=None, output_root=None):
         )
     scenario = config['scenarios'][scenario_name]
 
-    outdir = _resolve_output_dir(
-        config, scenario_name, scenario, config_path, output_root
-    )
+    outdir = _resolve_output_dir(scenario_name, output_root, project)
 
     grid_config = config['grid']
     (
@@ -283,9 +327,9 @@ def build_context(config_path, scenario_name=None, output_root=None):
         spatial_bounds,
         transform,
         aoi_geometries,
-    ) = _build_grid(grid_config, config_path)
+    ) = _build_grid(grid_config, project)
     aoi_mask, roi_mask = _build_masks(
-        grid_config, config_path, crs, nx, ny, transform, aoi_geometries
+        grid_config, project, crs, nx, ny, transform, aoi_geometries
     )
 
     y, x = np.mgrid[0:ny, 0:nx]
@@ -1025,9 +1069,14 @@ def write_scenario_config(ctx):
 
 
 ### MAIN ###
-def run(config_path=CONFIG_FILE, scenario_name=None, output_root=None):
+def run(
+    config_path=CONFIG_FILE,
+    scenario_name=None,
+    output_root=None,
+    project_config_path=None,
+):
     """Generate the complete synthetic benchmark and return its output directory."""
-    ctx = build_context(config_path, scenario_name, output_root)
+    ctx = build_context(config_path, scenario_name, output_root, project_config_path)
     create_output_dirs(ctx)
 
     # The global NumPy random sequence is consumed in a fixed order (coherence,
@@ -1051,7 +1100,12 @@ def run(config_path=CONFIG_FILE, scenario_name=None, output_root=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    outdir = run(args.config, args.scenario, args.output_root)
+    outdir = run(
+        args.config,
+        args.scenario,
+        args.output_root,
+        args.project,
+    )
     print('Finished.')
     print(f'Output: {outdir.resolve()}')
 
