@@ -18,7 +18,7 @@ Outputs:
 - Metadata CSV
 - Failure timeline CSV
 
-In polygon mode the AOI, metric CRS and deformation ROI (masks.deformation_roi,
+In polygon mode the AOI, metric CRS and deformation ROI (masks.tsf_deformation,
 falling back to masks.tsf_mask) are read from a project config
 given by --project.
 
@@ -243,13 +243,13 @@ def _build_grid(grid_config, project):
 
 
 def _deformation_roi_path(project):
-    """Project masks.deformation_roi, falling back to masks.tsf_mask."""
+    """Project masks.tsf_deformation, falling back to masks.tsf_mask."""
     masks = project.masks if project['project'].get('masks') else {}
-    for key in ('deformation_roi', 'tsf_mask'):
+    for key in ('tsf_deformation', 'tsf_mask'):
         if masks.get(key):
             return Path(getattr(masks, key))
     raise ValueError(
-        'No deformation ROI: set masks.deformation_roi or masks.tsf_mask in '
+        'No deformation ROI: set masks.tsf_deformation or masks.tsf_mask in '
         f'{project.config_path}'
     )
 

@@ -30,7 +30,7 @@ simulation:
 grid:
   # Polygon mode requires --project (path to a project config.yaml);
   # bounds, width and height come from the project AOI, reprojected
-  # to the project CRS. The deformation ROI is the project's masks.deformation_roi
+  # to the project CRS. The deformation ROI is the project's masks.tsf_deformation
   # (falls back to masks.tsf_mask). GeoTIFF storage remains rectangular, but
   # pixels outside the AOI are nodata.
   mode: polygon
