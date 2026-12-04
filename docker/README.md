@@ -69,17 +69,10 @@ of the user's shell settings. The filesystem must support POSIX ACLs
 
 ### Running computations
 
-Run commands in the container under your own UID and the shared group:
+Run commands in the container under your own UID and the shared group (from the `docker` directory):
 
 ```sh
-GAIA_GROUP=<group name> ; docker exec -it -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
-    gaiatesting python3 ...
-```
-
-or using docker compose (from the `docker` directory):
-
-```sh
-docker compose exec -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
+GAIA_GROUP=<group name> ; docker compose exec -u "$(id -u):$(getent group $GAIA_GROUP | cut -d: -f3)" \
     gaiatesting python3 ...
 ```
 
