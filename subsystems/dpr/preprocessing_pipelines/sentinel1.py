@@ -1909,7 +1909,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 slice_data.rio.to_raster(filename)
                 # Displacement is already LOS in mm. Copy the exported raster
                 # to the explicit LOS product directory without recomputation.
-                shutil.copy2(
+                shutil.copyfile(
                     filename, base_path / 'los_cumulative' / f'los_{date_str}.tif'
                 )
                 if i == 0:
