@@ -2,6 +2,7 @@ from typing import Any, Dict, List
 from logging import LoggerAdapter
 
 import yaml
+import tempfile
 from pathlib import Path
 
 from shapely import wkt
@@ -251,6 +252,10 @@ class YamlValidator:
 
 
 class ProjectConfigReader(ConfigReader, YamlValidator):
+    # path of the first project configuration read in this process,
+    # used by GaiaBase as a fallback when no project path is given
+    _default_path: Path | None = None
+
     def __init__(self, config_path: str | Path, logger: LoggerAdapter | None = None):
         """Initialize project config reader.
 
@@ -270,6 +275,23 @@ class ProjectConfigReader(ConfigReader, YamlValidator):
             )
 
         self._root = 'project'  # used by __getattr__
+
+        if ProjectConfigReader._default_path is None:
+            ProjectConfigReader._default_path = self.config_path.resolve()
+
+    @classmethod
+    def default_path(cls) -> Path | None:
+        """Get path of the first project configuration read in this process.
+
+        :return: path to project configuration file or None
+        :rtype: pathlib.Path
+        """
+        return ProjectConfigReader._default_path
+
+    @classmethod
+    def reset_default_path(cls):
+        """Forget the default project configuration path."""
+        ProjectConfigReader._default_path = None
 
     def aoi(self, target_epsg: int = 4326, roi: bool = False) -> BaseGeometry:
         """
@@ -346,7 +368,28 @@ class SettingsReader(ConfigReader, YamlValidator):
     """Get internal system settings."""
 
     def __init__(self):
+        super().__init__(Path(__file__).parent.parent / 'config.yaml')
         ConfigReader.__init__(self, Path(__file__).parent.parent / 'config.yaml')
         YamlValidator.__init__(self, {'storage': {'data_dir': None}})
 
         self.validate(dict(self))
+
+    def temp_file(self, extension: str | None = None) -> Path:
+        """
+        Create a temporary file in the configured temporary directory.
+
+        The file is created under the ``tmp`` subdirectory of the configured
+        data storage location. The returned path includes the requested file
+        extension.
+
+        :param extension: File extension including the leading dot
+        (e.g. ``'.json'`` or ``'.tif'``) or ``None``.
+        :type extension: str
+
+        :returns: Path to the temporary file.
+        :rtype: Path
+        """
+        temp_dir = Path(SettingsReader()['storage']['data_dir']) / 'tmp'
+        if not temp_dir.exists():
+            temp_dir.mkdir()
+        return Path(tempfile.NamedTemporaryFile(dir=temp_dir, suffix=extension).name)
