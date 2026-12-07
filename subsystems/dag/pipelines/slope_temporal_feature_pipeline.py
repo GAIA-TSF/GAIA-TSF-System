@@ -69,11 +69,13 @@ class SlopeTemporalFeaturePipeline(Pipeline):
             series.data.shape[1:],
             series.profile,
         )
+        tsf_mask = mask.astype(bool, copy=True)
         mask = self._include_stable_reference(mask, static_config, series.profile)
         masked_data = apply_mask(series.data, mask)
         stable_diagnostics, masked_data = self._stable_reference(
             masked_data,
             static_config,
+            tsf_mask,
         )
         base_stacks = self._build_base_feature_stacks(
             masked_data,
@@ -280,37 +282,104 @@ class SlopeTemporalFeaturePipeline(Pipeline):
         self,
         data: np.ndarray,
         static_config: dict[str, object],
+        tsf_mask: np.ndarray | None = None,
     ) -> tuple[dict[str, object], np.ndarray]:
-        """Calculate optional stable-area diagnostics without changing LOS by default."""
+        """Optional per-date common-mode correction of cumulative LOS.
+
+        ``stable_reference.common_mode_correction`` subtracts, on every date,
+        the median LOS of a reference area from all pixels. The area is set by
+        ``stable_reference.common_mode_reference``:
+
+        - ``stable`` (default): pixels of the stable reference mask
+          (``stable_reference.file``) outside the TSF.
+        - ``tsf``: pixels of the TSF mask. This also removes motion shared by
+          the whole TSF (real or atmospheric); results describe motion relative
+          to the TSF as a whole.
+
+        Per-date medians and MADs of the stable area are always reported when
+        the stable mask exists; LOS is unchanged unless the correction is on.
+        """
         config = static_config.get('stable_reference', {})
         if not isinstance(config, dict):
             raise TypeError(
                 'slope_stability.static.stable_reference must be a mapping.'
             )
+        correction = bool(config.get('common_mode_correction', False))
+        reference = str(config.get('common_mode_reference', 'stable')).lower()
+        if reference not in ('stable', 'tsf'):
+            raise ValueError(
+                'stable_reference.common_mode_reference must be stable or tsf.'
+            )
         filename = str(config.get('file', 'tsf_stable.tif'))
         path = self._resolve_path(f'static/{filename}')
-        if not path.exists():
-            return {'available': False, 'common_mode_correction_applied': False}, data
-        with rasterio.open(path) as source:
-            stable_mask = source.read(1).astype(bool)
-        if stable_mask.shape != data.shape[1:]:
-            raise ValueError('tsf_stable.tif dimensions do not match LOS rasters.')
+        stable_mask = None
+        if path.exists():
+            with rasterio.open(path) as source:
+                stable_mask = source.read(1).astype(bool)
+            if stable_mask.shape != data.shape[1:]:
+                raise ValueError('tsf_stable.tif dimensions do not match LOS rasters.')
+
+        diagnostics: dict[str, object] = {'available': stable_mask is not None}
+        if stable_mask is not None:
+            medians, mads = self._per_date_median(data, stable_mask)
+            diagnostics.update(
+                file=str(path),
+                per_date_median=medians.tolist(),
+                per_date_mad=mads.tolist(),
+            )
+        diagnostics['common_mode_correction_applied'] = correction
+        if not correction:
+            return diagnostics, data
+
+        if reference == 'stable':
+            if stable_mask is None:
+                raise FileNotFoundError(
+                    f'common_mode_reference: stable needs the stable mask {path}.'
+                )
+            area = stable_mask
+        else:
+            if tsf_mask is None or tsf_mask.shape != data.shape[1:]:
+                raise ValueError(
+                    'common_mode_reference: tsf needs the TSF mask on the LOS grid.'
+                )
+            area = tsf_mask.astype(bool)
+        medians, mads = self._per_date_median(data, area)
+        missing = int(np.count_nonzero(~np.isfinite(medians)))
+        if missing:
+            LOGGER.warning(
+                'Common-mode reference has no valid pixels on %d dates; '
+                'those dates become NaN.',
+                missing,
+            )
+        LOGGER.info(
+            'Common-mode correction: subtracting the per-date median of %d %s '
+            'pixels (median shift std %.3f).',
+            int(np.count_nonzero(area)),
+            reference,
+            float(np.nanstd(medians)),
+        )
+        diagnostics.update(
+            common_mode_reference=reference,
+            common_mode_pixel_count=int(np.count_nonzero(area)),
+            common_mode_per_date_median=medians.tolist(),
+            common_mode_per_date_mad=mads.tolist(),
+        )
+        corrected = data - medians[:, np.newaxis, np.newaxis]
+        return diagnostics, corrected.astype(np.float32, copy=False)
+
+    @staticmethod
+    def _per_date_median(
+        data: np.ndarray, area: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Per-date median and MAD of finite values inside ``area``."""
         medians = np.full(data.shape[0], np.nan, dtype=np.float64)
         mads = np.full(data.shape[0], np.nan, dtype=np.float64)
         for index, layer in enumerate(data):
-            values = layer[stable_mask & np.isfinite(layer)]
+            values = layer[area & np.isfinite(layer)]
             if values.size:
                 medians[index] = np.median(values)
                 mads[index] = np.median(np.abs(values - medians[index]))
-        correction = bool(config.get('common_mode_correction', False))
-        corrected = data - medians[:, np.newaxis, np.newaxis] if correction else data
-        return {
-            'available': True,
-            'file': str(path),
-            'common_mode_correction_applied': correction,
-            'per_date_median': medians.tolist(),
-            'per_date_mad': mads.tolist(),
-        }, corrected.astype(np.float32, copy=False)
+        return medians, mads
 
     def _build_current_features(
         self,

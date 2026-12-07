@@ -2,7 +2,7 @@
 # Select the dataset and model here or on the command line:
 #   run_learning.py --config config.yaml --dataset amd_dataset --model trf
 dataset: slope_dataset  # slope_dataset | amd_dataset
-model: trf              # constant | trf | lstm
+model: trf             # constant | trf | lstm
 # experiment: slope_trf # model/forecast directory name; default <kv>_<model>
 seed: 42
 
@@ -47,13 +47,13 @@ datasets:
       - acceleration_lag2
       - acceleration_lag3
       # Meteorological context
-      # - precip_7d
-      # - temperature_mean
-      # - temp_7d_mean
+      - precip_7d
+      - temperature_mean
+      - temp_7d_mean
       # Topographic context
-      # - dem
-      # - slope
-      # - pi # Topographic Position Index 
+      - dem
+      - slope
+      - pi # Topographic Position Index 
     calibration_spatial_selection:
       # configured_mask: train on stable_file (or mask_file below).
       # temporal_std: pixels of mask_file whose std_feature std over the
@@ -73,9 +73,9 @@ datasets:
     temporal_windows:
       calibration:
         start_date: '2015-01-01'
-        end_date: '2017-01-01'       # end is exclusive: last origin is 2018-12-10, before the rainfall
+        end_date: '2017-04-01'       # end is exclusive: last origin is 2018-12-10, before the rainfall
       monitoring:
-        start_date: '2016-01-01'
+        start_date: '2017-04-01'
         end_date: '2018-02-25'
 
   amd_dataset:
@@ -134,7 +134,7 @@ models:
       lr: 0.001
     training:
       batch_size: 256
-      epochs: 10
+      epochs: 50
 
 # run_tuning.py: search the values below on rolling-origin chronological folds
 # of the reference data (test split excluded), keep the lowest mean MAE, and
@@ -144,23 +144,26 @@ tuning:
   max_candidates: 12  # random subset of the grid when it is larger
   search:
     trf:
-      max_depth: [10, 20, 50, 100, null]
-      min_samples_leaf: [1, 2, 3, 5]
-      max_features: [1.0, 0.5]
+      look_back: [3, 6, 12]
       n_estimators: [100, 200] 
+      max_depth: [5, 10, 20, 50, 100]
+      min_samples_leaf: [1, 2, 5]
+      max_features: [1.0, 0.5]
+
     lstm:
-      look_back: [6, 12]
-      hidden_size: [32, 64]
+      look_back: [3, 6, 12]
+      hidden_size: [16, 32, 64]
+      num_layers: [1, 2]
       dropout: [0.0, 0.2]
-      optimizer.lr: [0.001, 0.003]
+      optimizer.lr: [0.0003, 0.001, 0.003]
 
 # Model diagnostics only: observed-vs-predicted, error by lead, learning curve.
 plotting:
-  enabled: false
+  enabled: true
 
 # TRF SHAP and grouped permutation importance per lead (needs shap).
 explainability:
-  enabled: false
+  enabled: true # false
   parallel:
     n_jobs: 4
   shap:

@@ -51,7 +51,13 @@ slope_stability:
     # unless common_mode_correction is explicitly enabled.
     stable_reference:
       file: "tsf_stable.tif"
-      common_mode_correction: false
+      common_mode_correction: true # subtract a per-date median from all LOS
+      # Area whose per-date median is subtracted:
+      #   stable: stable reference area (file above), outside the TSF.
+      #   tsf: the TSF mask; removes the shift shared by the whole TSF
+      #        (atmosphere and whole-dam motion): LOS becomes motion
+      #        relative to the TSF as a whole. Recompute all temporal features.
+      common_mode_reference: stable
   feature_engineering:
     # Retrospective 2-D products only. Select an explicit historical range
     # before enabling them; never use these as monitoring model inputs.
@@ -65,7 +71,6 @@ slope_stability:
       # Jagersfontein: failure 
       start_date: "2015-01-01"
       end_date: "2018-02-25"
-
 
     cumulative_los: false
     displacement_increment: false
@@ -106,6 +111,13 @@ slope_stability:
         std_heatmap: "temporal_std_heatmap.png"
         mean_map: "mean_map.tif"
         std_map: "std_map.tif"
+      pixel_time_series:
+        enabled: true
+        max_lines: 500        # pixels drawn (random, reproducible); null = all
+        median_smoothing: 1   # moving average of the median line; 3 = "MA=3"
+        relative_to_first: true # false  # shift each pixel to 0 at its first valid date
+        ylim: null
+        export: true
     features:
       output_dir: "results/features"
       raster_format: "GTiff"
@@ -163,7 +175,9 @@ slope_stability:
         - acceleration
       current:
         enabled: true
-        features: [cumulative_los]
+        # cumulative_los_current: MAP target. velocity_current: latest change
+        # t-1 -> t (known at the origin; velocity_lag1 is t-2 -> t-1).
+        features: [cumulative_los, velocity]
       lag:
         enabled: true
         orders: [1, 2, 3]
@@ -176,6 +190,12 @@ slope_stability:
       rolling_std:
         enabled: true
         window: 5
+      # <feature>_roll_deviation = value - trailing rolling mean (causal):
+      # distance of the latest value from the recent level.
+      rolling_deviation:
+        enabled: true
+        window: 5
+        features: [cumulative_los]
       calendar:
         enabled: true
         annual_period_days: 365.2425

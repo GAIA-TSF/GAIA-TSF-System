@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import yaml
 
 import subsystems.dag.plugins  # noqa: F401
@@ -14,6 +17,7 @@ from subsystems.dag.core.interfaces import Pipeline
 from subsystems.dag.core.registry import PLUGIN_REGISTRY
 from subsystems.dag.plugins.eda.slope_eda import SlopeEDA, SlopeEDAResult
 from subsystems.dag.plugins.ingestion.sentinel1_loader import Sentinel1LOSLoader
+from subsystems.dag.utils.plotting import save_pixel_time_series_plot
 from subsystems.dag.utils.raster import (
     RasterProfile,
     apply_mask,
@@ -58,13 +62,172 @@ class SlopeEDAPipeline(Pipeline):
             options=result_config,
         )
         self._write_map_outputs(result, result_config, output_dir, series.profile)
+        pixel_outputs = self._write_pixel_time_series(
+            masked_data,
+            mask,
+            series.dates,
+            series.profile,
+            result_config,
+            output_dir,
+        )
 
         return {
             'pipeline': 'slope_eda',
             'acquisitions': len(series.dates),
             'output_dir': str(output_dir),
             'statistics': str(result.paths.statistics),
+            'pixel_time_series': pixel_outputs,
         }
+
+    def _write_pixel_time_series(
+        self,
+        data: np.ndarray,
+        mask: np.ndarray,
+        dates: tuple[date, ...],
+        profile: RasterProfile,
+        result_config: dict[str, Any],
+        output_dir: Path,
+    ) -> dict[str, str]:
+        """Plot every TSF pixel's LOS series with the median; export the data.
+
+        The median, quartiles and count are over all TSF pixels with a finite
+        value on each date. The plot draws at most ``max_lines`` pixels (a
+        reproducible random sample) so large masks stay readable; the export
+        always holds every pixel.
+        """
+        config = result_config.get('pixel_time_series', {})
+        if not isinstance(config, dict):
+            raise TypeError('eda.pixel_time_series must be a mapping.')
+        if not bool(config.get('enabled', False)):
+            return {}
+        filenames = {
+            'plot': 'pixel_time_series.png',
+            'pixels_csv': 'pixel_time_series.csv',
+            'median_csv': 'median_time_series.csv',
+            'metadata': 'pixel_time_series.json',
+            **(config.get('filenames') or {}),
+        }
+        rows, cols = np.nonzero(mask.astype(bool))
+        values = data[:, rows, cols].T.astype(np.float64)  # (pixels, time)
+        keep = np.any(np.isfinite(values), axis=1)
+        rows, cols, values = rows[keep], cols[keep], values[keep]
+        if values.size == 0:
+            raise ValueError('No TSF pixel has a finite LOS value.')
+        relative = bool(config.get('relative_to_first', False))
+        if relative:
+            # Shift each pixel to 0 at its own first valid acquisition.
+            first = np.argmax(np.isfinite(values), axis=1)
+            values = values - values[np.arange(len(values)), first][:, None]
+        iso = [value.isoformat() for value in dates]
+        with np.errstate(all='ignore'):
+            median = np.nanmedian(values, axis=0)
+            q25, q75 = np.nanpercentile(values, [25, 75], axis=0)
+        count = np.isfinite(values).sum(axis=0)
+        window = int(config.get('median_smoothing', 1))
+        if window < 1:
+            raise ValueError('eda.pixel_time_series.median_smoothing must be >= 1.')
+        smoothed = (
+            pd.Series(median).rolling(window, center=True, min_periods=1).mean()
+        ).to_numpy()
+        units = str(config.get('units', 'mm'))
+
+        paths: dict[str, str] = {}
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if bool(config.get('plot', True)):
+            max_lines = config.get('max_lines', 500)
+            drawn = np.arange(len(values))
+            if max_lines is not None and len(values) > int(max_lines):
+                drawn = np.sort(
+                    np.random.default_rng(int(config.get('random_seed', 42))).choice(
+                        len(values), size=int(max_lines), replace=False
+                    )
+                )
+            path = output_dir / str(filenames['plot'])
+            save_pixel_time_series_plot(
+                dates,
+                values[drawn],
+                smoothed,
+                path,
+                dpi=int(result_config.get('dpi', 300)),
+                style=result_config.get('style'),
+                median_label=(
+                    f'Median of {len(values)} TSF pixels'
+                    + (f' (MA={window})' if window > 1 else '')
+                ),
+                title=config.get('title'),
+                ylabel=(
+                    f'LOS displacement ({units})'
+                    + (', relative to first date' if relative else '')
+                ),
+                ylim=config.get('ylim'),
+                line_alpha=float(config.get('line_alpha', 0.25)),
+            )
+            paths['plot'] = str(path)
+
+        if bool(config.get('export', True)):
+            transform = profile.transform
+            x, y = transform * (cols + 0.5, rows + 0.5)
+            pixels = pd.DataFrame(values, columns=iso)
+            pixels.insert(0, 'y', y)
+            pixels.insert(0, 'x', x)
+            pixels.insert(0, 'col', cols)
+            pixels.insert(0, 'row', rows)
+            pixels.insert(0, 'series_id', rows.astype(np.int64) * profile.width + cols)
+            path = output_dir / str(filenames['pixels_csv'])
+            pixels.to_csv(path, index=False, float_format='%.4f')
+            paths['pixels_csv'] = str(path)
+            path = output_dir / str(filenames['median_csv'])
+            pd.DataFrame(
+                {
+                    'date': iso,
+                    'median': median,
+                    f'median_ma{window}': smoothed,
+                    'q25': q25,
+                    'q75': q75,
+                    'valid_count': count,
+                }
+            ).to_csv(path, index=False, float_format='%.4f')
+            paths['median_csv'] = str(path)
+            path = output_dir / str(filenames['metadata'])
+            path.write_text(
+                json.dumps(
+                    {
+                        'description': (
+                            'LOS time series of every TSF-mask pixel with a finite '
+                            'value; median/quartiles per date over those pixels.'
+                        ),
+                        'units': units,
+                        'pixel_count': int(len(values)),
+                        'acquisition_dates': iso,
+                        'crs': str(profile.crs),
+                        'transform': list(tuple(transform)[:6]),
+                        'width': int(profile.width),
+                        'height': int(profile.height),
+                        'columns': {
+                            'series_id': 'row * width + col on the LOS grid',
+                            'row, col': 'grid indices',
+                            'x, y': 'pixel centre in crs',
+                            '<date>': (
+                                f'LOS displacement in {units}'
+                                + (
+                                    ', relative to the pixel\'s first valid date'
+                                    if relative
+                                    else ''
+                                )
+                                + '; empty = no data'
+                            ),
+                        },
+                        'median_smoothing': window,
+                        'relative_to_first': relative,
+                        'files': paths,
+                    },
+                    indent=2,
+                ),
+                encoding='utf-8',
+            )
+            paths['metadata'] = str(path)
+        LOGGER.info('Pixel time series of %d TSF pixels written.', len(values))
+        return paths
 
     def _load_config(self, config_path: Path) -> dict[str, Any]:
         if not config_path.exists():

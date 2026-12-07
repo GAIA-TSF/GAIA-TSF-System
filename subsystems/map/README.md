@@ -76,6 +76,26 @@ python3 subsystems/map/run_compare.py \
     lstm=<experiment_dir>/results/forecasts/slope_lstm/residuals.npz
 ```
 
+## Research experiments
+
+`run_experiments.py` runs three experiments from a plan file, for example
+`experiments/cadia.yaml`:
+
+| Stage | Experiment | Research questions |
+|---|---|---|
+| `e1` | Model optimisation: hyperparameter grid scored by validation skill vs persistence | RQ2, RQ4 |
+| `e2` | Forecasting benchmark: constant vs optimised TRF and LSTM, by lead | RQ1, RQ3 |
+| `e3` | Forecasting uncertainty: interval coverage and width at several levels | RQ6 |
+
+```bash
+python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml            # all stages
+python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml --stage e1 --models trf
+```
+
+E2 uses the E1 winners and E3 uses the E2 models, so run the stages in order.
+E1 records each finished candidate, so a rerun skips it. Results go to
+`results/experiments/<name>/`.
+
 ## Results
 
 - `results/models/<kv>_<model>/`: the trained model, `experiment.json`, and

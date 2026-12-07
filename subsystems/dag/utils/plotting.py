@@ -445,3 +445,64 @@ def save_heatmap(
     colorbar.set_label(colorbar_label)
     fig.savefig(output_path, dpi=dpi)
     plt.close(fig)
+
+
+def save_pixel_time_series_plot(
+    dates: tuple[date, ...],
+    series: np.ndarray,
+    median: np.ndarray,
+    output_path: Path,
+    dpi: int,
+    style: str | None = None,
+    median_label: str = 'Median',
+    title: str | None = None,
+    ylabel: str = 'LOS displacement (mm)',
+    ylim: tuple[float, float] | list[float] | None = None,
+    line_alpha: float = 0.25,
+) -> None:
+    """Save one thin grey line per pixel with a bold median line.
+
+    Args:
+        dates: Acquisition dates.
+        series: Pixel series shaped ``(pixels, time)``; NaN gaps break lines.
+        median: Median line shaped ``(time,)``.
+        output_path: PNG path.
+    """
+    from matplotlib.collections import LineCollection
+
+    if series.ndim != 2 or series.shape[1] != len(dates):
+        raise ValueError('series must be shaped (pixels, len(dates))')
+    _prepare_figure(style)
+    x = mdates.date2num(pd.to_datetime([value.isoformat() for value in dates]))
+    fig, ax = plt.subplots(figsize=(10, 4.5), constrained_layout=True)
+    segments = []
+    for values in series:
+        finite = np.isfinite(values)
+        if np.count_nonzero(finite) >= 2:
+            segments.append(np.column_stack((x[finite], values[finite])))
+    if segments:
+        ax.add_collection(
+            LineCollection(
+                segments,
+                colors='grey',
+                linewidths=0.6,
+                alpha=line_alpha,
+                label=f'Pixel time series (n={len(segments)})',
+            )
+        )
+    ax.plot(x, median, color='black', linewidth=2.2, label=median_label)
+    ax.xaxis_date()
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m'))
+    ax.autoscale_view()
+    if ylim is not None:
+        if len(ylim) != 2 or ylim[0] >= ylim[1]:
+            raise ValueError('ylim must contain two increasing values')
+        ax.set_ylim(float(ylim[0]), float(ylim[1]))
+    ax.set_ylabel(ylabel)
+    if title:
+        ax.set_title(title)
+    ax.legend(loc='best')
+    ax.grid(True, alpha=0.3)
+    fig.autofmt_xdate()
+    fig.savefig(output_path, dpi=dpi)
+    plt.close(fig)

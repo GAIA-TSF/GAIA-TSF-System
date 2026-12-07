@@ -51,6 +51,11 @@ class TemporalFeatureExtractor(FeatureExtractor):
             outputs.update(
                 self._compute_rolling_std(feature_name, stack, enabled_features),
             )
+            outputs.update(
+                self._compute_rolling_deviation(
+                    feature_name, stack, enabled_features
+                ),
+            )
             # no savgol smoothing
             # outputs.update(
             #     self._compute_smoothing(feature_name, stack, enabled_features),
@@ -126,6 +131,35 @@ class TemporalFeatureExtractor(FeatureExtractor):
         window = self._window(rolling_config)
         return {
             f'{feature_name}_roll_std': self._rolling_std(stack, window),
+        }
+
+    def _compute_rolling_deviation(
+        self,
+        feature_name: str,
+        stack: np.ndarray,
+        config: dict[str, object],
+    ) -> dict[str, np.ndarray]:
+        """Value minus its trailing rolling mean: how far the latest value sits
+        from where the series has recently been. Causal (window ends at t).
+
+        ``rolling_deviation.features`` limits the base stacks (default: all).
+        """
+        deviation_config = self._section(config, 'rolling_deviation')
+        if not deviation_config.get('enabled', False):
+            return {}
+        selected = deviation_config.get('features')
+        if selected is not None:
+            if not isinstance(selected, list) or not selected:
+                raise ValueError(
+                    'rolling_deviation.features must be a non-empty list.'
+                )
+            if feature_name not in [str(name) for name in selected]:
+                return {}
+        window = self._window(deviation_config)
+        return {
+            f'{feature_name}_roll_deviation': (
+                stack - self._rolling_mean(stack, window)
+            ).astype(np.float32),
         }
 
     def _compute_smoothing(

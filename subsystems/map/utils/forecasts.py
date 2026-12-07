@@ -126,6 +126,20 @@ def error_metrics(
     }
 
 
+def interval_metrics(
+    observed: np.ndarray, lower: np.ndarray, upper: np.ndarray
+) -> dict[str, float | None]:
+    """Empirical coverage and mean width of prediction intervals."""
+    valid = np.isfinite(observed) & np.isfinite(lower) & np.isfinite(upper)
+    if not np.any(valid):
+        return {'interval_coverage': None, 'interval_width': None}
+    inside = (observed[valid] >= lower[valid]) & (observed[valid] <= upper[valid])
+    return {
+        'interval_coverage': float(np.mean(inside)),
+        'interval_width': float(np.mean(upper[valid] - lower[valid])),
+    }
+
+
 def lead_metrics(
     samples: ForecastSamples,
     predicted: np.ndarray,
@@ -153,16 +167,8 @@ def lead_metrics(
             else 1.0 - model['mae'] / baseline['mae']
         )
         if lower is not None and upper is not None:
-            valid = np.isfinite(observed) & np.isfinite(lower[:, lead])
-            row['interval_coverage'] = (
-                float(
-                    np.mean(
-                        (observed[valid] >= lower[valid, lead])
-                        & (observed[valid] <= upper[valid, lead])
-                    )
-                )
-                if np.any(valid)
-                else None
+            row.update(
+                interval_metrics(observed, lower[:, lead], upper[:, lead])
             )
         rows.append(row)
     return rows

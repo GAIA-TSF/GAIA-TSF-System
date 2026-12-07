@@ -47,6 +47,15 @@ class LSTMModel(PredictiveModel):
         optimizer = self._mapping('optimizer')
         self.batch_size = self._positive_integer_from(training, 'batch_size')
         self.epochs = self._positive_integer_from(training, 'epochs')
+        # Stop after this many epochs without a lower validation loss and keep
+        # the best weights. Needs validation data; None trains all epochs.
+        patience = training.get('early_stopping_patience')
+        self.patience = (
+            None
+            if patience is None
+            else self._positive_integer_from(training, 'early_stopping_patience')
+        )
+        self.best_epoch: int | None = None
         self.learning_rate = self._positive_float_from(optimizer, 'lr')
         self.device = self._device(str(self.config.get('device', 'cpu')))
         self._network: Any | None = None
@@ -105,6 +114,8 @@ class LSTMModel(PredictiveModel):
         generator.manual_seed(self._seed_value())
         self.training_history = []
         self.validation_history = []
+        self.best_epoch = None
+        best_loss, best_state, stale = np.inf, None, 0
         for epoch in range(self.epochs):
             self._network.train()
             total_loss = 0.0
@@ -133,6 +144,23 @@ class LSTMModel(PredictiveModel):
                     epoch_loss,
                     validation_loss,
                 )
+                if self.patience is not None:
+                    if validation_loss < best_loss:
+                        best_loss, stale = validation_loss, 0
+                        self.best_epoch = epoch + 1
+                        best_state = {
+                            name: value.detach().clone()
+                            for name, value in self._network.state_dict().items()
+                        }
+                    else:
+                        stale += 1
+                        if stale >= self.patience:
+                            LOGGER.info(
+                                'LSTM early stopping at epoch %d; best epoch %d',
+                                epoch + 1,
+                                self.best_epoch,
+                            )
+                            break
             else:
                 LOGGER.info(
                     'LSTM epoch %d/%d training_loss=%.6f',
@@ -140,6 +168,8 @@ class LSTMModel(PredictiveModel):
                     self.epochs,
                     epoch_loss,
                 )
+        if best_state is not None:
+            self._network.load_state_dict(best_state)
 
     def predict(self, features: np.ndarray) -> np.ndarray:
         """Predict changes shaped ``(samples, horizon)`` for causal sequences."""

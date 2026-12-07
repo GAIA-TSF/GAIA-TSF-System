@@ -65,10 +65,18 @@ def slope_stacks(seed: int = 0) -> dict[str, np.ndarray]:
     velocity[1:] = np.diff(cumulative, axis=0) / 12.0
     acceleration = np.full(cumulative.shape, np.nan)
     acceleration[1:] = np.diff(velocity, axis=0) / 12.0
-    stacks = {'cumulative_los_current': cumulative}
+    stacks = {'cumulative_los_current': cumulative, 'velocity_current': velocity}
     for order in (1, 2, 3):
         stacks[f'velocity_lag{order}'] = lag(velocity, order)
         stacks[f'acceleration_lag{order}'] = lag(acceleration, order)
+    # DAG trailing 5-acquisition statistics (NaN until the window is full).
+    roll_mean = np.full(cumulative.shape, np.nan)
+    velocity_roll = np.full(cumulative.shape, np.nan)
+    for t in range(4, TIMES):
+        roll_mean[t] = np.nanmean(cumulative[t - 4 : t + 1], axis=0)
+        velocity_roll[t] = np.nanmean(velocity[t - 4 : t + 1], axis=0)
+    stacks['cumulative_los_roll_deviation'] = cumulative - roll_mean
+    stacks['velocity_roll_mean'] = velocity_roll
     return stacks
 
 

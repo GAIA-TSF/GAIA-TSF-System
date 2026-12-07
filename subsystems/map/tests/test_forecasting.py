@@ -105,9 +105,10 @@ def test_trf_and_lstm_origin_target_dates_and_leads(
     projected = (last + (beyond[~acquired] * 12).astype('timedelta64[D]')).astype(str)
     np.testing.assert_array_equal(table['target_date'][~acquired], projected)
     assert max(table['forecast_origin_date']) == DATES[-1]
-    # acceleration_lag3 first exists at t=5; the LSTM window (look_back 3)
-    # ends at the origin, so its first origin is two acquisitions later.
-    assert origin.min() == (5 if model == 'trf' else 7)
+    # The 5-acquisition rolling features (DAG trailing window) first exist at
+    # t=4; the LSTM window (look_back 3) ends at the origin, so its first
+    # origin is two acquisitions later.
+    assert origin.min() == (4 if model == 'trf' else 6)
     assert np.all(np.isfinite(table['predicted_value']))
 
 
