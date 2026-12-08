@@ -47,13 +47,13 @@ datasets:
       - acceleration_lag2
       - acceleration_lag3
       # Meteorological context
-      - precip_7d
-      - temperature_mean
-      - temp_7d_mean
+      # - precip_7d
+      # - temperature_mean
+      # - temp_7d_mean
       # Topographic context
-      - dem
-      - slope
-      - pi # Topographic Position Index 
+      # - dem
+      # - slope
+      # - pi # Topographic Position Index 
     calibration_spatial_selection:
       # configured_mask: train on stable_file (or mask_file below).
       # temporal_std: pixels of mask_file whose std_feature std over the
