@@ -17,10 +17,10 @@ global:
 slope_stability:
   inputs:
     los:
-      directory: "inputs/los"
+      directory: "sentinel1/results/los_cumulative_utm"
       filename_pattern: "los_*.tif"
   static:
-    tsf_mask: "static/tsf_mask.tif"
+    tsf_mask: "sentinel1/results/tsf_mask_utm.tif"
     # Optional stable area for diagnostics. DPR cumulative LOS is unchanged
     # unless common_mode_correction is explicitly enabled.
     stable_reference:
@@ -218,7 +218,7 @@ feature_engineering:
 meteorology:
   inputs:
     insar:
-      directory: inputs/los
+      directory: sentinel1/results/los_cumulative_utm
       filename_pattern: "los_*.tif"
 
     table:
@@ -231,7 +231,7 @@ meteorology:
         temperature_max: temperature_max
 
   static:
-    tsf_mask: static/tsf_mask.tif
+    tsf_mask: sentinel1/results/tsf_mask_utm.tif
 
   feature_engineering:
     precip_7d: true
