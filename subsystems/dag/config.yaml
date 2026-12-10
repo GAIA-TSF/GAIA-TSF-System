@@ -1,35 +1,9 @@
 # GAIA-TSF DAG CONFIG
 
-# Slope stability 
-# project_dir: "/Users/lukas/Work/prfuk/ownCloud/Projects/GAIA_TSF/tsf_experiments/synthetic_tsf_deformation/"
-# no_failure, gradual_acceleration, spatial_propagation, external_trigger
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_synthetic_western_platinum_external_trigger/'
-
-# Cadia
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_cadia/'
-project_dir: '/home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_cadia/'
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_cadia' 
-
-# Jagersfontein 
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_jagersfontein'
-# project_dir: '/home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_jagersfontein'
-# Tharsis: 
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_monitoring_tharsis/' 
-
-# AMD 
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/slope_synthetic_western_platinum_spatial_propagation/'
-# project_dir: '/home/lukas/ownCloud/Projects/GAIA_TSF/tsf_experiments/amd_yxsjoberg_2018_2022/'
-
 # GLOBAL SETTINGS 
 global:
   random_seed: 42
   log_level: INFO
-
-  # default spatial reference, Update to actual AOI CRS!!! 
-  crs: "EPSG:32755"
-
-  # default resolution (meters)
-  target_resolution: 10
 
   # chunking for large data
   processing:
@@ -199,25 +173,17 @@ inputs:
       # orbit: "ASCENDING"
       # apply_orbit_correction: true
 
-    auxiliary:
-      aoi_path: "/static/tsf_mask.geojson"
-
   amd:
     sentinel2:
       data_path: "/data/sentinel2/"
       bands: ["B02", "B03", "B04", "B08"]
       cloud_mask: true
 
-    auxiliary:
-      aoi_path: "/data/aoi/aoi.geojson"
-      water_mask_path: "/data/masks/water_mask.tif"
-
 
 # HARMONIZATION
 harmonization:
   spatial:
     method: "bilinear"     # nearest | bilinear | cubic
-    target_resolution: 10
 
   temporal:
     enabled: false         # DA_R_02 (disabled for now)

@@ -37,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help='Path to config.yaml.',
     )
+    parser.add_argument(
+        '--project',
+        required=True,
+        type=Path,
+        help='Path to project config.yaml.',
+    )
     return parser
 
 
@@ -44,6 +50,9 @@ def main() -> None:
     """Run a configured DAG pipeline."""
     parser = build_parser()
     args = parser.parse_args()
+    from lib.config import ProjectConfigReader
+
+    project_dir = ProjectConfigReader(args.project).data_dir()
 
     if args.pipeline in ('amd_features', 'amd_temporal_features', 'amd_meteo_features'):
         from subsystems.dag.pipelines.amd_model_feature_pipeline import (
@@ -57,28 +66,28 @@ def main() -> None:
             'amd_temporal_features': AMDTemporalFeaturePipeline,
             'amd_meteo_features': AMDMeteoFeaturePipeline,
         }
-        print(pipelines[args.pipeline](args.config).run())
+        print(pipelines[args.pipeline](args.config, project_dir).run())
 
     elif args.pipeline == 'amd_eda':
         from subsystems.dag.pipelines.amd_eda_pipeline import AMDEDAPipeline
 
-        print(AMDEDAPipeline(args.config).run())
+        print(AMDEDAPipeline(args.config, project_dir).run())
 
     elif args.pipeline == 'amd_index':
         from subsystems.dag.pipelines.amd_index_pipeline import AMDIndexPipeline
 
-        print(AMDIndexPipeline(args.config).run())
+        print(AMDIndexPipeline(args.config, project_dir).run())
 
     elif args.pipeline == 'slope_eda':
         from subsystems.dag.pipelines.slope_eda_pipeline import SlopeEDAPipeline
 
-        result = SlopeEDAPipeline(args.config).run()
+        result = SlopeEDAPipeline(args.config, project_dir).run()
         print(result)
 
     elif args.pipeline == 'slope_features':
         from subsystems.dag.pipelines.slope_feature_pipeline import SlopeFeaturePipeline
 
-        result = SlopeFeaturePipeline(args.config).run()
+        result = SlopeFeaturePipeline(args.config, project_dir).run()
         print(result)
 
     elif args.pipeline == 'slope_temporal_features':
@@ -86,7 +95,7 @@ def main() -> None:
             SlopeTemporalFeaturePipeline,
         )
 
-        result = SlopeTemporalFeaturePipeline(args.config).run()
+        result = SlopeTemporalFeaturePipeline(args.config, project_dir).run()
         print(result)
 
     elif args.pipeline == 'meteo_features':
@@ -94,7 +103,7 @@ def main() -> None:
             MeteoFeaturePipeline,
         )
 
-        result = MeteoFeaturePipeline(args.config).run()
+        result = MeteoFeaturePipeline(args.config, project_dir).run()
         print(len(result))
 
     elif args.pipeline == 'topographic_features':
@@ -102,7 +111,7 @@ def main() -> None:
             TopographicFeaturePipeline,
         )
 
-        result = TopographicFeaturePipeline(args.config).run()
+        result = TopographicFeaturePipeline(args.config, project_dir).run()
         print(len(result))
 
     else:

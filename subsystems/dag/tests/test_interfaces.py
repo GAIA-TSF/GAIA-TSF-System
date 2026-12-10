@@ -46,7 +46,6 @@ def test_slope_eda_pipeline_writes_statistics_and_maps(tmp_path):
     config_path.write_text(
         yaml.safe_dump(
             {
-                'project_dir': str(project_dir),
                 'slope_stability': {
                     'inputs': {
                         'los': {
@@ -87,7 +86,7 @@ def test_slope_eda_pipeline_writes_statistics_and_maps(tmp_path):
     )
     (output_dir / 'cumulative_displacement.png').write_bytes(b'obsolete')
 
-    result = SlopeEDAPipeline(config_path).run()
+    result = SlopeEDAPipeline(config_path, project_dir).run()
 
     assert result['acquisitions'] == 2
     statistics = json.loads((output_dir / 'statistics.json').read_text())
@@ -118,7 +117,6 @@ def test_slope_feature_pipeline_writes_feature_rasters_and_metadata(tmp_path):
     config_path.write_text(
         yaml.safe_dump(
             {
-                'project_dir': str(project_dir),
                 'slope_stability': {
                     'feature_engineering': {
                         # Causal stacks (velocity, ...) belong to the temporal
@@ -169,7 +167,7 @@ def test_slope_feature_pipeline_writes_feature_rasters_and_metadata(tmp_path):
         encoding='utf-8',
     )
 
-    result = SlopeFeaturePipeline(config_path).run()
+    result = SlopeFeaturePipeline(config_path, project_dir).run()
 
     assert result['pipeline'] == 'slope_features'
     assert (output_dir / 'trend.tif').exists()
@@ -207,7 +205,6 @@ def test_slope_temporal_feature_pipeline_writes_rasters_and_metadata(tmp_path):
     config_path.write_text(
         yaml.safe_dump(
             {
-                'project_dir': str(project_dir),
                 'slope_stability': {
                     'inputs': {
                         'los': {
@@ -271,7 +268,7 @@ def test_slope_temporal_feature_pipeline_writes_rasters_and_metadata(tmp_path):
         encoding='utf-8',
     )
 
-    result = SlopeTemporalFeaturePipeline(config_path).run()
+    result = SlopeTemporalFeaturePipeline(config_path, project_dir).run()
 
     assert result['pipeline'] == 'slope_temporal_features'
     assert (output_dir / 'velocity_lag1.tif').exists()

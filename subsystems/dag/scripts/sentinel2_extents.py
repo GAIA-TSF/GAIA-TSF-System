@@ -13,6 +13,11 @@ def main():
     parser.add_argument('--directory', type=Path, help='Override Sentinel-2 directory.')
     parser.add_argument('--pattern', help='Override configured filename pattern.')
     parser.add_argument(
+        '--project',
+        type=Path,
+        help='Path to project config.yaml.',
+    )
+    parser.add_argument(
         '--config',
         type=Path,
         default=Path(__file__).resolve().parents[1] / 'config.yaml',
@@ -21,7 +26,14 @@ def main():
     with args.config.open() as stream:
         config = yaml.safe_load(stream)
     inputs = config['amd']['inputs']['sentinel2']
-    directory = args.directory or Path(config['project_dir']) / inputs['directory']
+    if args.directory:
+        directory = args.directory
+    elif args.project:
+        from lib.config import ProjectConfigReader
+
+        directory = ProjectConfigReader(args.project).data_dir() / inputs['directory']
+    else:
+        parser.error('one of --project or --directory is required')
     paths = sorted(
         directory.glob(args.pattern or inputs.get('filename_pattern', '*.jp2'))
     )

@@ -47,11 +47,10 @@ def _csv(path, rows):
 class AMDEDAPipeline(Pipeline):
     """Generate an AMD index before analysing both configured water regions."""
 
-    def __init__(self, config_path: Path):
+    def __init__(self, config_path: Path, project_dir: Path):
         self.config_path = Path(config_path).resolve()
         self.config = yaml.safe_load(self.config_path.read_text())
-        root = Path(self.config['project_dir']).expanduser()
-        self.root = root if root.is_absolute() else self.config_path.parent / root
+        self.root = project_dir
         self.options = self.config['amd']
 
     def _path(self, value):

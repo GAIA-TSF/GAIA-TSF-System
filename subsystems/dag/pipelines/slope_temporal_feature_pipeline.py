@@ -33,10 +33,10 @@ LOGGER = logging.getLogger(__name__)
 class SlopeTemporalFeaturePipeline(Pipeline):
     """Scenario 2b pipeline for generic temporal features."""
 
-    def __init__(self, config_path: Path) -> None:
+    def __init__(self, config_path: Path, project_dir: Path) -> None:
         self.config_path = config_path
         self.config = self._load_config(config_path)
-        self.project_dir = self._project_dir()
+        self.project_dir = project_dir
         self.loader = self._create_loader()
         self.extractor = self._create_extractor()
 
@@ -468,12 +468,6 @@ class SlopeTemporalFeaturePipeline(Pipeline):
         if path.is_absolute():
             return path
         return (self.project_dir / path).resolve()
-
-    def _project_dir(self) -> Path:
-        project_dir = self.config.get('project_dir')
-        if not isinstance(project_dir, str) or not project_dir.strip():
-            raise KeyError('Missing required project_dir in config.yaml.')
-        return Path(project_dir).expanduser().resolve()
 
     @staticmethod
     def _load_mask(

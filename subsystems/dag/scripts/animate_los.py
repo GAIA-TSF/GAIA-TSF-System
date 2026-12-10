@@ -48,15 +48,12 @@ def symmetric_color_limit(values: np.ndarray, percentile: float = 98.0) -> float
 
 def load_animation_inputs(
     config_path: Path,
+    project_dir: Path,
 ) -> tuple[np.ndarray, tuple[Any, ...], Any, str, Path]:
     """Load the configured LOS stack, TSF mask, unit, and default output path."""
     config = yaml.safe_load(config_path.read_text(encoding='utf-8'))
     if not isinstance(config, dict):
         raise TypeError('DAG config must be a mapping.')
-    project_value = config.get('project_dir')
-    if not isinstance(project_value, str) or not project_value.strip():
-        raise KeyError('DAG config requires project_dir.')
-    project_dir = Path(project_value).expanduser().resolve()
     scenario = config.get('slope_stability')
     if not isinstance(scenario, dict):
         raise KeyError('Missing slope_stability configuration.')
@@ -193,6 +190,12 @@ def parse_args() -> argparse.Namespace:
         description='Animate all configured Sentinel-1 LOS acquisitions.',
     )
     parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument(
+        '--project',
+        type=Path,
+        required=True,
+        help='Path to project config.yaml.',
+    )
     parser.add_argument('--output', type=Path)
     parser.add_argument('--fps', type=int, default=4)
     parser.add_argument('--dpi', type=int, default=150)
@@ -204,8 +207,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+    from lib.config import ProjectConfigReader
+
     values, dates, profile, unit, default_output = load_animation_inputs(
-        args.config.expanduser().resolve()
+        args.config.expanduser().resolve(),
+        ProjectConfigReader(args.project).data_dir(),
     )
     output = (
         default_output if args.output is None else args.output.expanduser().resolve()

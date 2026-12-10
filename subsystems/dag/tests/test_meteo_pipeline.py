@@ -43,7 +43,6 @@ def test_meteo_pipeline_writes_dated_feature_rasters(tmp_path):
     _write_raster(project / 'static' / 'mask.tif', 1.0)
 
     config = {
-        'project_dir': str(project),
         'meteorology': {
             'inputs': {
                 'insar': {
@@ -83,7 +82,7 @@ def test_meteo_pipeline_writes_dated_feature_rasters(tmp_path):
     config_path = tmp_path / 'config.yaml'
     config_path.write_text(yaml.safe_dump(config), encoding='utf-8')
 
-    result = MeteoFeaturePipeline(config_path).run()
+    result = MeteoFeaturePipeline(config_path, project).run()
 
     assert result['pipeline'] == 'meteo_features'
     output = project / 'results' / 'meteo'
@@ -109,7 +108,6 @@ def test_meteo_pipeline_reads_daily_csv_input(tmp_path):
         encoding='utf-8',
     )
     config = {
-        'project_dir': str(project),
         'meteorology': {
             'inputs': {
                 'insar': {
@@ -133,7 +131,7 @@ def test_meteo_pipeline_reads_daily_csv_input(tmp_path):
     config_path = tmp_path / 'config.yaml'
     config_path.write_text(yaml.safe_dump(config), encoding='utf-8')
 
-    MeteoFeaturePipeline(config_path).run()
+    MeteoFeaturePipeline(config_path, project).run()
 
     output_path = project / 'results' / 'meteo' / 'precip_7d.tif'
     with rasterio.open(output_path) as dataset:

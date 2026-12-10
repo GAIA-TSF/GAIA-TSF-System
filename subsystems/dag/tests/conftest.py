@@ -47,7 +47,6 @@ def scenario(tmp_path):
             {'label': [region]}, geometry=[Point(x, 5)], crs=profile['crs']
         ).to_file(static / f'{region}_point.gpkg', driver='GPKG')
     config = {
-        'project_dir': str(tmp_path),
         'amd': {
             'inputs': {
                 'sentinel2': {

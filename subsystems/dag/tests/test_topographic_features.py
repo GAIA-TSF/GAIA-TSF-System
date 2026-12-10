@@ -57,7 +57,6 @@ def test_topographic_pipeline_writes_static_feature_set(tmp_path):
     config_path.write_text(
         yaml.safe_dump(
             {
-                'project_dir': str(project_dir),
                 'static_topography': {
                     'dem': 'static/tsf_dem.tif',
                     'pi_window_size': 3,
@@ -77,7 +76,7 @@ def test_topographic_pipeline_writes_static_feature_set(tmp_path):
         encoding='utf-8',
     )
 
-    result = TopographicFeaturePipeline(config_path).run()
+    result = TopographicFeaturePipeline(config_path, project_dir).run()
 
     output_dir = project_dir / 'results' / 'static_features'
     assert result['features'] == ['dem', 'pi', 'slope']

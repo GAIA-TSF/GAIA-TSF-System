@@ -102,7 +102,7 @@ def comparison_statistics(comparison: pd.DataFrame) -> dict[str, float | int | N
     }
 
 
-def compare(config_path: Path, project_dir: Path | None = None) -> pd.DataFrame:
+def compare(config_path: Path, project_dir: Path) -> pd.DataFrame:
     """Create independent InSAR/in-situ validation artifacts.
 
     Rows and rasters are joined on acquisition date. Satellite values are
@@ -116,10 +116,6 @@ def compare(config_path: Path, project_dir: Path | None = None) -> pd.DataFrame:
     validation = settings.get('validation')
     if not isinstance(validation, dict):
         raise TypeError('in_situ.validation must be a mapping')
-    root = project_dir or config.get('project_dir')
-    if not root:
-        raise ValueError('project_dir is required')
-    project_dir = Path(root).expanduser().resolve()
 
     insitu_path = project_dir / settings.get(
         'output_csv', 'inputs/in_situ_deformation.csv'
@@ -181,9 +177,16 @@ def main() -> None:
     """Parse command-line options and run the comparison step."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument('--project-dir', type=Path)
+    parser.add_argument(
+        '--project',
+        type=Path,
+        required=True,
+        help='Path to project config.yaml.',
+    )
     args = parser.parse_args()
-    comparison = compare(args.config, args.project_dir)
+    from lib.config import ProjectConfigReader
+
+    comparison = compare(args.config, ProjectConfigReader(args.project).data_dir())
     print(f'Written {len(comparison)} validation pairs')
 
 

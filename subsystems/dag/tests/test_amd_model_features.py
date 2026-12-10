@@ -51,9 +51,9 @@ def test_shared_axis_and_weather_includes_cloudy_days(scenario):
     )
     (path.parent / 'weather.csv').write_text(weather)
     path.write_text(yaml.safe_dump(config))
-    base = AMDFeaturePipeline(path).run()
-    temporal = AMDTemporalFeaturePipeline(path).run()
-    meteo = AMDMeteoFeaturePipeline(path).run()
+    base = AMDFeaturePipeline(path, path.parent).run()
+    temporal = AMDTemporalFeaturePipeline(path, path.parent).run()
+    meteo = AMDMeteoFeaturePipeline(path, path.parent).run()
     for result in (base, temporal, meteo):
         metadata = json.loads(open(result['metadata']).read())
         assert metadata['acquisition_dates'] == ['2020-01-01', '2020-01-21']
@@ -68,14 +68,14 @@ def test_shared_axis_and_weather_includes_cloudy_days(scenario):
     amd['acquisitions'] = {'min_valid_fraction': 0.9}
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match='rerun amd_features'):
-        AMDTemporalFeaturePipeline(path).run()
+        AMDTemporalFeaturePipeline(path, path.parent).run()
 
 
 def test_coverage_threshold_and_pixel_specific_lags(scenario):
     path, config = scenario
     config['amd']['acquisitions'] = {'min_valid_fraction': 0.75}
     path.write_text(yaml.safe_dump(config))
-    result = AMDFeaturePipeline(path).run()
+    result = AMDFeaturePipeline(path, path.parent).run()
     metadata = json.loads(open(result['metadata']).read())
     assert metadata['excluded_dates'] == ['2020-01-11']
     data = np.array(
@@ -98,12 +98,12 @@ def test_weather_preserves_partial_cloud_mask_and_baseline_required(scenario):
         'date,precipitation\n' + ''.join(f'2020-01-{i:02},2\n' for i in range(1, 22))
     )
     path.write_text(yaml.safe_dump(config))
-    AMDFeaturePipeline(path).run()
-    result = AMDMeteoFeaturePipeline(path).run()
+    AMDFeaturePipeline(path, path.parent).run()
+    result = AMDMeteoFeaturePipeline(path, path.parent).run()
     with rasterio.open(result['output_files']['precipitation']) as source:
         assert np.isnan(source.read(2)[0, 1])
         assert source.read(2)[0, 0] == 2
     config['amd']['meteorology']['feature_engineering']['temperature_anomaly'] = True
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match='temperature_baseline'):
-        AMDMeteoFeaturePipeline(path).run()
+        AMDMeteoFeaturePipeline(path, path.parent).run()

@@ -30,17 +30,14 @@ LOGGER = logging.getLogger(__name__)
 class TopographicFeaturePipeline(Pipeline):
     """Create DA_R_04 aligned DEM, slope, and topographic-position features."""
 
-    def __init__(self, config_path: Path) -> None:
+    def __init__(self, config_path: Path, project_dir: Path) -> None:
         """Load DAG configuration and resolve the registered terrain extractor."""
         self.config_path = config_path
         with config_path.open(encoding='utf-8') as stream:
             self.config = yaml.safe_load(stream)
         if not isinstance(self.config, dict):
             raise TypeError('DAG config must be a mapping.')
-        project_dir = self.config.get('project_dir')
-        if not isinstance(project_dir, str) or not project_dir.strip():
-            raise KeyError('Missing required project_dir in config.yaml.')
-        self.project_dir = Path(project_dir).expanduser().resolve()
+        self.project_dir = project_dir
         extractor = PLUGIN_REGISTRY.create('topographic_feature_extractor')
         if not isinstance(extractor, TopographicFeatureExtractor):
             raise TypeError('topographic_feature_extractor plugin has invalid type.')

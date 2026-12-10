@@ -36,7 +36,7 @@ def test_index_is_engineered_before_regional_and_point_eda(scenario, method, exp
     path, config = scenario
     config['amd']['feature_engineering']['method'] = method
     path.write_text(yaml.safe_dump(config))
-    result = AMDEDAPipeline(path).run()
+    result = AMDEDAPipeline(path, path.parent).run()
     with rasterio.open(result['index']) as source:
         np.testing.assert_allclose(source.read()[:, 0, 0], expected)
         assert np.isnan(source.read(2)[0, 1])
@@ -72,7 +72,7 @@ def test_cloud_edge_buffer_adds_filtered_point_series(scenario):
     path, config = scenario
     config['amd']['quality']['cloud_edge_buffer_pixels'] = 1
     path.write_text(yaml.safe_dump(config))
-    result = AMDEDAPipeline(path).run()
+    result = AMDEDAPipeline(path, path.parent).run()
     with rasterio.open(result['cloud_edge_filtered_index']) as source:
         assert np.isnan(source.read(2)).all()
         assert np.isfinite(source.read(1)).all()
@@ -98,7 +98,7 @@ def test_acquisition_cloud_filter_removes_entire_cloudy_image(scenario):
         'cloudy_scl_classes': [9],
     }
     path.write_text(yaml.safe_dump(config))
-    result = AMDEDAPipeline(path).run()
+    result = AMDEDAPipeline(path, path.parent).run()
     with rasterio.open(result['index']) as source:
         assert source.descriptions == ('2020-01-01', '2020-01-21')
     quality = json.loads((path.parent / 'results/eda/quality_report.json').read_text())
@@ -112,7 +112,7 @@ def test_missing_metadata_still_writes_inventory_and_quality(scenario):
     path, _ = scenario
     next((path.parent / 'inputs').glob('*.json')).unlink()
     with pytest.raises(ValueError, match='inventory'):
-        AMDEDAPipeline(path).run()
+        AMDEDAPipeline(path, path.parent).run()
     assert (path.parent / 'results/eda/inventory.csv').exists()
     assert json.loads((path.parent / 'results/eda/quality_report.json').read_text())[
         'errors'
@@ -124,7 +124,7 @@ def test_grid_mismatch_is_reported(scenario):
     with rasterio.open(path.parent / 'static/amd_mask.tif', 'r+') as dest:
         dest.transform = from_origin(1, 10, 10, 10)
     with pytest.raises(ValueError, match='grid mismatch'):
-        AMDEDAPipeline(path).run()
+        AMDEDAPipeline(path, path.parent).run()
     assert json.loads((path.parent / 'results/eda/quality_report.json').read_text())[
         'errors'
     ]
@@ -140,7 +140,7 @@ def test_larger_aligned_images_are_cropped_without_resampling(scenario):
         padded[:, 1:2, 1:3] = data
         with rasterio.open(image, 'w', **profile) as dest:
             dest.write(padded)
-    result = AMDEDAPipeline(path).run()
+    result = AMDEDAPipeline(path, path.parent).run()
     with rasterio.open(result['index']) as source:
         assert source.shape == (1, 2)
         np.testing.assert_allclose(source.read()[:, 0, 0], [3, 5, 7])
@@ -153,7 +153,7 @@ def test_duplicate_acquisitions_are_rejected(scenario):
     duplicate.write_bytes(image.read_bytes())
     duplicate.with_suffix('.json').write_bytes(image.with_suffix('.json').read_bytes())
     with pytest.raises(ValueError, match='inventory'):
-        AMDEDAPipeline(path).run()
+        AMDEDAPipeline(path, path.parent).run()
 
 
 def test_missing_band_mapping_is_rejected(scenario):
@@ -161,7 +161,7 @@ def test_missing_band_mapping_is_rejected(scenario):
     config['amd']['inputs']['sentinel2']['band_positions'] = {}
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match='mapping is ambiguous'):
-        AMDEDAPipeline(path).run()
+        AMDEDAPipeline(path, path.parent).run()
 
 
 def test_configured_scaling_applies_before_difference(scenario):
@@ -170,6 +170,6 @@ def test_configured_scaling_applies_before_difference(scenario):
         method='difference', scale=0.1, offset=-1
     )
     path.write_text(yaml.safe_dump(config))
-    result = AMDEDAPipeline(path).run()
+    result = AMDEDAPipeline(path, path.parent).run()
     with rasterio.open(result['index']) as source:
         np.testing.assert_allclose(source.read()[:, 0, 0], [0.4, 0.8, 1.2])

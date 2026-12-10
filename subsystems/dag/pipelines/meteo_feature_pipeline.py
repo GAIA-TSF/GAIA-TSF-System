@@ -33,11 +33,11 @@ class MeteoFeaturePipeline(Pipeline):
     preprocessed, then written as dated multiband GeoTIFFs with JSON metadata.
     """
 
-    def __init__(self, config_path: Path) -> None:
+    def __init__(self, config_path: Path, project_dir: Path) -> None:
         """Load configuration and instantiate registered loader/extractor plugins."""
         self.config_path = config_path
         self.config = self._load_config(config_path)
-        self.project_dir = self._project_dir()
+        self.project_dir = project_dir
         self.loader = self._create_loader()
         self.extractor = self._create_extractor()
 
@@ -318,12 +318,6 @@ class MeteoFeaturePipeline(Pipeline):
         if not isinstance(config, dict):
             raise TypeError('DAG config must be a mapping.')
         return config
-
-    def _project_dir(self) -> Path:
-        value = self.config.get('project_dir')
-        if not isinstance(value, str) or not value.strip():
-            raise KeyError('Missing required project_dir in config.yaml.')
-        return Path(value).expanduser().resolve()
 
     def _scenario_config(self) -> dict[str, Any]:
         return self._mapping(self.config, 'meteorology')

@@ -71,7 +71,6 @@ def test_extracts_all_geopackage_points_with_window_mean(tmp_path):
         crs='EPSG:32633',
     ).to_file(static / 'observation_points.gpkg')
     config = {
-        'project_dir': str(project),
         'global': {'random_seed': 42},
         'in_situ': {
             'inputs': {'directory': 'inputs/true_los', 'filename_pattern': '*.tif'},
@@ -96,7 +95,7 @@ def test_extracts_all_geopackage_points_with_window_mean(tmp_path):
     config_path = tmp_path / 'config.yaml'
     config_path.write_text(yaml.safe_dump(config), encoding='utf-8')
 
-    result = MODULE.extract(config_path)
+    result = MODULE.extract(config_path, project)
 
     assert list(result.columns) == [
         'PLATFORM',
@@ -112,7 +111,7 @@ def test_extracts_all_geopackage_points_with_window_mean(tmp_path):
     assert (project / 'inputs' / 'in_situ_deformation.csv').exists()
     assert not (project / 'results' / 'validation' / 'comparison.csv').exists()
 
-    COMPARE_MODULE.compare(config_path)
+    COMPARE_MODULE.compare(config_path, project)
 
     comparison = pd.read_csv(project / 'results' / 'validation' / 'comparison.csv')
     assert list(comparison.columns) == ['insar_los', 'insitu_deformation']

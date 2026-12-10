@@ -97,7 +97,7 @@ def sample_neighbourhood(
 
 def extract(
     config_path: Path,
-    project_dir: Path | None = None,
+    project_dir: Path,
     output_csv: Path | None = None,
 ) -> pd.DataFrame:
     """Extract synthetic observations and write their configured CSV.
@@ -109,15 +109,6 @@ def extract(
     settings = config.get('in_situ')
     if not isinstance(settings, dict):
         raise TypeError('in_situ must be a mapping in the DAG configuration')
-    if project_dir is None:
-        root = config.get('project_dir')
-        if not root:
-            raise ValueError(
-                'project_dir is required when --project-dir is not supplied'
-            )
-        project_dir = Path(root).expanduser().resolve()
-    else:
-        project_dir = project_dir.expanduser().resolve()
     inputs = settings.get('inputs', {})
     true_los_dir = project_dir / inputs.get('directory', 'inputs/true_los')
     files = sorted(true_los_dir.glob(inputs.get('filename_pattern', '*.tif')))
@@ -189,10 +180,17 @@ def main() -> None:
     """Parse command-line options and execute in-situ extraction."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument('--project-dir', type=Path)
+    parser.add_argument(
+        '--project',
+        type=Path,
+        required=True,
+        help='Path to project config.yaml.',
+    )
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    result = extract(args.config, args.project_dir, args.output)
+    from lib.config import ProjectConfigReader
+
+    result = extract(args.config, ProjectConfigReader(args.project).data_dir(), args.output)
     print(f'Written {len(result)} records')
 
 
