@@ -190,7 +190,9 @@ def main() -> None:
     args = parser.parse_args()
     from lib.config import ProjectConfigReader
 
-    result = extract(args.config, ProjectConfigReader(args.project).data_dir(), args.output)
+    result = extract(
+        args.config, ProjectConfigReader(args.project).data_dir(), args.output
+    )
     print(f'Written {len(result)} records')
 
 
