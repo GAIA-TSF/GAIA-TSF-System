@@ -33,6 +33,9 @@ if __name__ == '__main__':
         result_dir=data_dir / 'results',
         crs=int(project_config.crs),
         reference=project_config.masks.tsf_mask,
+        # The example project has no stable-ground polygon. Monitoring runs must
+        # set reference_stable_area=Path(...) instead of allow_unreferenced.
+        allow_unreferenced=True,
     )
 
     # run the pipeline (logged as a single task)

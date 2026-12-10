@@ -43,6 +43,7 @@ def test_preserves_broad_deformation(pipeline):
     bowl = 5 * np.exp(-(x * x + y * y))
     phase = phase_grid([bowl, 2 * bowl])
     pipeline.unwrap = phase.to_dataset(name='phase')
+    pipeline._config['allow_unreferenced'] = True
     pipeline._detrend_phase()
     xr.testing.assert_allclose(pipeline.detrend.compute(), phase)
     pipeline.sbas.gaussian.assert_not_called()
@@ -423,3 +424,27 @@ def test_coordinate_mismatch_fails_before_inversion(pipeline):
     with pytest.raises(GaiaDataError, match='align'):
         pipeline._compute_displacement()
     pipeline.sbas.lstsq.assert_not_called()
+
+
+def test_missing_reference_fails_at_configure(pipeline):
+    pipeline._config = {}
+    with pytest.raises(GaiaConfigError, match='reference_stable_area is required'):
+        pipeline._require_reference()
+    pipeline._config = {'allow_unreferenced': True}
+    pipeline._require_reference()
+    pipeline._config = {'reference_stable_area': 'stable.gpkg'}
+    pipeline._require_reference()
+
+
+def test_unreferenced_detrend_fails_unless_allowed(pipeline):
+    pipeline.unwrap = phase_grid([[[1, 2], [3, 4]]]).to_dataset(name='phase')
+    with pytest.raises(GaiaConfigError, match='reference_stable_area is required'):
+        pipeline._detrend_phase()
+    assert pipeline.detrend is None
+
+
+def test_configured_but_unloaded_reference_fails(pipeline):
+    pipeline.unwrap = phase_grid([[[1, 2], [3, 4]]]).to_dataset(name='phase')
+    pipeline._config['reference_stable_area'] = 'stable.gpkg'
+    with pytest.raises(GaiaConfigError, match='not loaded'):
+        pipeline._detrend_phase()

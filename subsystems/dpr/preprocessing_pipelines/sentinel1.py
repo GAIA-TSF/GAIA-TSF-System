@@ -14,7 +14,8 @@ import numpy as np
 import xarray as xr
 import rioxarray  # noqa: F401
 from shapely.geometry.polygon import Polygon
-from shapely.geometry import MultiPolygon
+from shapely.geometry import MultiPolygon, box
+from shapely.ops import transform as shapely_transform
 import pandas as pd
 import requests_cache
 import openmeteo_requests
@@ -24,7 +25,8 @@ from shapely.wkt import loads
 from pyproj import Transformer
 import rasterio
 from rasterio.crs import CRS
-from rasterio.warp import calculate_default_transform, reproject, Resampling
+from rasterio.transform import from_origin
+from rasterio.warp import reproject, Resampling, transform_bounds
 from osgeo import gdal, ogr
 import math
 
@@ -113,8 +115,16 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             'reference_stable_area': {
                 'dtype': PosixPath,
                 'required': False,
-                'description': 'Optional stable-ground polygon file (e.g. GPKG) in EPSG:4326; '
-                'all features are merged and must lie inside the processing AOI',
+                'description': 'Stable-ground polygon file (e.g. GPKG) in EPSG:4326, required '
+                'unless allow_unreferenced is set; all features are merged and must lie '
+                'inside the processing AOI',
+            },
+            'allow_unreferenced': {
+                'dtype': bool,
+                'default': False,
+                'description': 'Exploratory runs only: allow processing without '
+                'reference_stable_area. Per-pair SNAPHU offsets are then not removed and '
+                'products are tagged spatial_reference=unreferenced',
             },
             'reference_min_pixels': {
                 'dtype': int,
@@ -139,7 +149,15 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             'reference': {
                 'dtype': PosixPath,
                 'required': False,
-                'description': 'Path to the reference GPKG file',
+                'description': 'Path to the TSF mask GPKG file (projected CRS equal to crs); '
+                'rasterized to tsf_mask_utm.tif on the AOI-based UTM output grid',
+            },
+            'tsf_aoi_buffer_m': {
+                'dtype': float,
+                'default': 2000.0,
+                'description': 'Minimum distance (m) between the TSF mask extent and the '
+                'processing AOI bounds, so off-TSF control and correction areas are kept '
+                'in the UTM products',
             },
             'crs': {
                 'dtype': int,
@@ -167,6 +185,26 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         self._reference_geometry = None
         self.risk_map = None
         self.failure_flag = None
+
+    def _check_config(self):
+        super()._check_config()
+        self._require_reference()
+
+    def _require_reference(self):
+        """Fail unless a stable reference is configured or unreferenced runs are allowed.
+
+        Without a reference the per-pair SNAPHU offsets stay in the phase and the
+        displacement series show jumps shared by all pixels.
+        """
+        cfg = self._config or {}
+        if cfg.get('reference_stable_area') is None and not cfg.get(
+            'allow_unreferenced', False
+        ):
+            raise GaiaConfigError(
+                'reference_stable_area is required for monitoring runs '
+                '(set allow_unreferenced=True only for exploratory processing).',
+                self.logger,
+            )
 
     def _load_reference_area(self, path, aoi=None):
         """Read a stable-reference polygon file and return one geometry in EPSG:4326.
@@ -1140,8 +1178,14 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             )
             phase_data = (phase_data - offset).where(ok & in_component)
         else:
+            self._require_reference()
+            if self._config and self._config.get('reference_stable_area') is not None:
+                raise GaiaConfigError(
+                    'reference_stable_area is configured but was not loaded.',
+                    self.logger,
+                )
             self.logger.warning(
-                'No stable-ground reference configured; preserving unwrapped phase without spatial detrending.'
+                'UNREFERENCED run: per-pair SNAPHU offsets are not removed.'
             )
         self.detrend = phase_data.persist()
 
@@ -1938,14 +1982,62 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                     prefix = 'los' if name == 'los_incremental' else 'velocity'
                     values.rio.to_raster(base_path / name / f'{prefix}_{date_str}.tif')
 
-    def _rasterize_tsf_mask(self, tsf_mask_gpkg, target_crs):
+    def _target_grid(self, aoi, target_crs, resolution=10):
+        """UTM output grid covering the processing AOI, snapped to the resolution.
+
+        The grid is based on the AOI, not on the TSF mask, so off-TSF pixels (stable
+        ground, control areas, STSF donors) are kept in the reprojected products.
+
+        :param Polygon aoi: Processing AOI in EPSG:4326.
+        :param int target_crs: EPSG code of the projected output CRS.
+        :param float resolution: Pixel size in metres.
+        :return: dict with crs, transform, width, height and bounds.
+        """
+        if aoi is None:
+            raise GaiaConfigError(
+                'The processing AOI is required for the UTM output grid.', self.logger
+            )
+        crs = CRS.from_epsg(int(target_crs))
+        if not crs.is_projected:
+            raise GaiaConfigError(
+                f'Output CRS EPSG:{target_crs} must be projected (metres).', self.logger
+            )
+        # densify the edges: AOI sides are not straight lines in UTM
+        minx, miny, maxx, maxy = transform_bounds(
+            CRS.from_epsg(4326), crs, *aoi.bounds, densify_pts=21
+        )
+        left = math.floor(minx / resolution) * resolution
+        bottom = math.floor(miny / resolution) * resolution
+        right = math.ceil(maxx / resolution) * resolution
+        top = math.ceil(maxy / resolution) * resolution
+        return {
+            'crs': crs,
+            'transform': from_origin(left, top, resolution, resolution),
+            'width': int(round((right - left) / resolution)),
+            'height': int(round((top - bottom) / resolution)),
+            'bounds': (left, bottom, right, top),
+        }
+
+    def _rasterize_tsf_mask(self, tsf_mask_gpkg, target_crs, grid=None):
+        """Rasterize the TSF polygon to tsf_mask_utm.tif on the AOI-based output grid.
+
+        The mask is a separate layer: 1 inside the TSF, 0 outside (valid data, not
+        nodata). The TSF extent must lie inside the grid with at least
+        tsf_aoi_buffer_m to spare.
+
+        :param Path tsf_mask_gpkg: TSF polygon GeoPackage in target_crs.
+        :param int target_crs: EPSG code of the projected output CRS.
+        :param dict grid: Output grid from _target_grid; built from the AOI when None.
+        :return: Path to the mask raster.
+        """
         self.logger.info('Rasterizing TSF mask.')
-        result_dir = (self._config or {}).get('result_dir')
-        output_tif = Path(result_dir) / 'tsf_mask_utm.tif'
-        resolution = 10
+        cfg = self._config or {}
+        if grid is None:
+            grid = self._target_grid(cfg.get('aoi'), target_crs)
+        output_tif = Path(cfg.get('result_dir')) / 'tsf_mask_utm.tif'
 
         # Open the GeoPackage
-        vector_ds = ogr.Open(tsf_mask_gpkg, 0)
+        vector_ds = ogr.Open(str(tsf_mask_gpkg), 0)
         if vector_ds is None:
             raise GaiaConfigError(
                 f'Cannot open TSF mask GeoPackage: {tsf_mask_gpkg}', self.logger
@@ -1973,94 +2065,95 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             )
         spatial_ref.AutoIdentifyEPSG()
         epsg_code = spatial_ref.GetAuthorityCode(None)
-        if int(epsg_code) != int(target_crs):
+        if epsg_code is None or int(epsg_code) != int(target_crs):
             raise GaiaConfigError(
                 f'The CRS of input TSF mask (EPSG:{epsg_code}) differs from config CRS '
                 f'(EPSG:{target_crs}).',
                 self.logger,
             )
 
-        # Get polygon bounds: minX, maxX, minY, maxY
-        minx, maxx, miny, maxy = layer.GetExtent()
+        # The TSF and its surroundings must be inside the output grid.
+        tsf_minx, tsf_maxx, tsf_miny, tsf_maxy = layer.GetExtent()
+        tsf_box = box(tsf_minx, tsf_miny, tsf_maxx, tsf_maxy)
+        aoi = cfg.get('aoi')
+        if aoi is not None:
+            # distance to the AOI polygon itself, not only to its bounding box
+            to_utm = Transformer.from_crs(4326, int(target_crs), always_xy=True)
+            aoi_utm = shapely_transform(to_utm.transform, aoi.segmentize(0.001))
+            margin = (
+                aoi_utm.exterior.distance(tsf_box)
+                if aoi_utm.contains(tsf_box)
+                else -tsf_box.difference(aoi_utm).area ** 0.5
+            )
+        else:
+            left, bottom, right, top = grid['bounds']
+            margin = min(
+                tsf_minx - left, tsf_miny - bottom, right - tsf_maxx, top - tsf_maxy
+            )
+        min_margin = float(cfg.get('tsf_aoi_buffer_m', 2000.0))
+        if margin < min_margin:
+            raise GaiaConfigError(
+                f'TSF mask extent is only {margin:.0f} m from the processing AOI bounds '
+                f'(required {min_margin:.0f} m, tsf_aoi_buffer_m). Enlarge the AOI so '
+                'off-TSF correction and control areas are processed.',
+                self.logger,
+            )
 
-        # Align raster boundaries to multiples of resolution
-        left = math.floor(minx / resolution) * resolution
-        right = math.ceil(maxx / resolution) * resolution
-        bottom = math.floor(miny / resolution) * resolution
-        top = math.ceil(maxy / resolution) * resolution
-
-        # Calculate raster dimensions
-        width = int(round((right - left) / resolution))
-        height = int(round((top - bottom) / resolution))
-
-        # Create output raster
+        output_tif.parent.mkdir(parents=True, exist_ok=True)
         driver = gdal.GetDriverByName('GTiff')
         raster_ds = driver.Create(
-            output_tif, width, height, 1, gdal.GDT_Byte, options=['COMPRESS=LZW']
+            str(output_tif),
+            grid['width'],
+            grid['height'],
+            1,
+            gdal.GDT_Byte,
+            options=['COMPRESS=LZW'],
         )
-
         if raster_ds is None:
             raise GaiaDataError(
                 f'Cannot create output raster: {output_tif}', self.logger
             )
-
-        # Set georeferencing
-        raster_ds.SetGeoTransform(
-            (
-                left,  # upper-left X
-                resolution,  # pixel width
-                0,  # rotation
-                top,  # upper-left Y
-                0,  # rotation
-                -resolution,  # pixel height
-            )
-        )
+        raster_ds.SetGeoTransform(grid['transform'].to_gdal())
         raster_ds.SetProjection(spatial_ref.ExportToWkt())
 
-        # Initialize background to 0
+        # 0 = outside the TSF (valid), 1 = inside; no nodata value
         band = raster_ds.GetRasterBand(1)
         band.Fill(0)
-        band.SetNoDataValue(0)
-
-        # Rasterize the polygon with value 1
+        band.SetDescription('tsf_mask')
         gdal.RasterizeLayer(raster_ds, [1], layer, burn_values=[1])
+        band.FlushCache()
+        n_tsf = int((band.ReadAsArray() == 1).sum())
 
         # Flush and close datasets
         raster_ds = None
         vector_ds = None
+        if n_tsf == 0:
+            raise GaiaDataError(
+                f'TSF mask {tsf_mask_gpkg} covers no pixel of the output grid.',
+                self.logger,
+            )
+        return output_tif
 
-    def _reproject_raster(self, output_dir: Path, target_crs):
+    def _reproject_raster(self, output_dir: Path, target_crs, grid=None):
+        """Reproject the LOS products onto the AOI-based UTM output grid.
+
+        :param Path output_dir: Result directory holding the EPSG:4326 products.
+        :param int target_crs: EPSG code of the projected output CRS.
+        :param dict grid: Output grid from _target_grid; built from the AOI when None.
+        :return: None
+        """
         self.logger.info('Reprojecting raster outputs.')
-        result_dir = (self._config or {}).get('result_dir')
-        reference_path = Path(result_dir) / 'tsf_mask_utm.tif'
+        if grid is None:
+            grid = self._target_grid((self._config or {}).get('aoi'), target_crs)
+        target_crs = grid['crs']
+        transform, width, height = grid['transform'], grid['width'], grid['height']
+        output_dir = Path(output_dir)
         nodata = -9999.0
         input_dirs = [
             output_dir / 'los_cumulative',
             output_dir / 'los_incremental',
             output_dir / 'displacements',
         ]
-        with rasterio.open(reference_path) as reference:
-            if reference.crs is None:
-                raise GaiaDataError(
-                    f'Reference raster has no CRS: {reference_path}', self.logger
-                )
-            if reference.crs == target_crs:
-                transform = reference.transform
-                width = reference.width
-                height = reference.height
-            else:
-                results = calculate_default_transform(
-                    reference.crs,
-                    target_crs,
-                    reference.width,
-                    reference.height,
-                    *reference.bounds,
-                )
-                transform = results[0]
-                width = results[1]
-                height = results[2]
-
-            # Process each input directory.
         for input_dir in input_dirs:
             if not input_dir.is_dir():
                 raise GaiaDataError(
@@ -2239,6 +2332,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         start = time.time()
 
         # fail before any expensive processing if the stable reference is unusable
+        self._require_reference()
         reference_path = self._config.get('reference_stable_area')
         if reference_path is not None:
             self._reference_geometry = self._load_reference_area(
@@ -2252,10 +2346,25 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 self._diagnostics.save()
         else:
             self.logger.warning(
-                'No stable reference area configured: displacements are unreferenced.'
+                'UNREFERENCED run (allow_unreferenced): displacements keep the '
+                'per-pair SNAPHU offsets and are not usable for monitoring.'
             )
 
         step = self._run_stage
+        # One AOI-based grid for the TSF mask and all UTM products. The mask is
+        # rasterized first so a wrong CRS or a too tight AOI fails before processing.
+        grid = None
+        if (
+            self._config.get('reference') is not None
+            and self._config.get('crs') is not None
+        ):
+            grid = self._target_grid(self._config['aoi'], self._config['crs'])
+            step(
+                self._rasterize_tsf_mask,
+                self._config['reference'],
+                self._config['crs'],
+                grid,
+            )
         step(self._download_orbits, self._config['datadir'])
         step(self._download_dem, self._config['aoi'], self._config['dem_path'])
         step(
@@ -2293,19 +2402,12 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 Path(self._config['datadir']) / 'weather_cache',
             )
             step(self._compute_risk_database, self._config['result_dir'])
-        if (
-            self._config.get('reference') is not None
-            and self._config.get('crs') is not None
-        ):
-            step(
-                self._rasterize_tsf_mask,
-                self._config['reference'],
-                self._config['crs'],
-            )
+        if grid is not None:
             step(
                 self._reproject_raster,
                 self._config['result_dir'],
                 self._config['crs'],
+                grid,
             )
         step(self._cleanup, self._config['workdir'])
 

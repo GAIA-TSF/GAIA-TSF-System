@@ -223,6 +223,8 @@ class TestSentinel1Workflow:
 
     def test_013_detrend_phase(self, pipeline):
         """Test detrending phases."""
+        # the test project has no stable reference polygon
+        pipeline._config['allow_unreferenced'] = True
         pipeline._detrend_phase()
         assert pipeline.detrend is not None
         assert 'pair' in pipeline.detrend.dims
@@ -340,8 +342,9 @@ class TestSentinel1Workflow:
     def test_019_reproject_raster(self, pipeline, ctx):
         """Test reprojecting raster outputs."""
         pipeline._config['result_dir'] = ctx.result_dir
-        pipeline._rasterize_tsf_mask(ctx.tsf_polygon, ctx.crs)
-        pipeline._reproject_raster(ctx.result_dir, ctx.crs)
+        grid = pipeline._target_grid(ctx.aoi, ctx.crs)
+        pipeline._rasterize_tsf_mask(ctx.tsf_polygon, ctx.crs, grid)
+        pipeline._reproject_raster(ctx.result_dir, ctx.crs, grid)
         utm_dir = ctx.result_dir / 'displacements_utm'
         assert utm_dir.is_dir()
         utm_files = [f for f in os.listdir(utm_dir) if f.endswith('.tif')]
