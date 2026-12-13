@@ -13,7 +13,7 @@ import yaml
 
 LOGGER = logging.getLogger(__name__)
 MODELS = ('constant', 'trf', 'lstm')
-HORIZONS = (1, 3, 5)
+HORIZONS = (1, 3, 5, 10)
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 _LAGGED = re.compile(r'(^|_)lag\d+$')
 # Alert-era keys that MAP no longer reads; fail loudly instead of ignoring them.
@@ -121,6 +121,18 @@ class MapContext:
         return [str(name) for name in self.dataset['features']]
 
     @property
+    def origin_relative_features(self) -> list[str]:
+        """Predictors expressed relative to their value at the forecast origin."""
+        names = [str(n) for n in self.dataset.get('origin_relative_features') or []]
+        unknown = [name for name in names if name not in self.feature_names]
+        if unknown:
+            raise KeyError(
+                f'datasets.{self.dataset_name}.origin_relative_features must be '
+                f'among its features: {", ".join(unknown)}'
+            )
+        return names
+
+    @property
     def horizon(self) -> int:
         return int(self.config['forecast']['horizon'])
 
@@ -192,6 +204,7 @@ class MapContext:
             'target_variable': str(self.dataset['target_variable']),
             'target_units': str(self.dataset['target_units']),
             'target_feature': self.target_feature,
+            'origin_relative_features': self.origin_relative_features,
             'horizon': self.horizon,
         }
 

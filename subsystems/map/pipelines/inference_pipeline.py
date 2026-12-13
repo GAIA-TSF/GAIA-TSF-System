@@ -57,6 +57,7 @@ class InferencePipeline:
             ctx.target_feature,
             ctx.horizon,
             model.look_back(),
+            origin_relative=ctx.origin_relative_features,
         )
         predicted = predict_values(model, samples)
         lower, upper = apply_interval(predicted, experiment['uncertainty'])

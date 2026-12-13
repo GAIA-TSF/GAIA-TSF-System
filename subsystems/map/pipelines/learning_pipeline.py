@@ -76,6 +76,17 @@ def resolve_windows(
     }
 
 
+def _target_date_range(samples: ForecastSamples) -> dict[str, str | None]:
+    """First and last acquisition date with an observed target."""
+    index = samples.target_indices[np.isfinite(samples.targets)]
+    if index.size == 0:
+        return {'target_start_date': None, 'target_end_date': None}
+    return {
+        'target_start_date': samples.dates[int(index.min())],
+        'target_end_date': samples.dates[int(index.max())],
+    }
+
+
 def predict_values(
     model: PredictiveModel, samples: ForecastSamples, chunk: int = 100000
 ) -> np.ndarray:
@@ -190,6 +201,9 @@ class LearningPipeline:
             'model_path': str(model_path),
             'reference_selection': selection_metadata,
             'split_method': method,
+            'temporal_assignment': str(
+                ctx.dataset.get('split', {}).get('temporal_assignment', 'origin')
+            ),
             'calibration_window': {
                 'start_date': loaded.dates[start],
                 'end_date': loaded.dates[end - 1],
@@ -198,6 +212,8 @@ class LearningPipeline:
                 name: {
                     'start_date': loaded.dates[int(subset.origin_indices.min())],
                     'end_date': loaded.dates[int(subset.origin_indices.max())],
+                    # Leakage check: observed target dates of the subset.
+                    **_target_date_range(subset),
                     'origin_count': int(np.unique(subset.origin_indices).size),
                     'pixel_count': int(np.unique(subset.pixel_indices).size),
                     'sample_count': int(subset.origin_indices.size),
@@ -241,6 +257,7 @@ class LearningPipeline:
             ctx.horizon,
             look_back,
             origin_range=(start, end),
+            origin_relative=ctx.origin_relative_features,
         )
         split = ctx.dataset.get('split', {})
         method = str(split.get('method', 'temporal'))
@@ -249,7 +266,13 @@ class LearningPipeline:
             for key in ('train_ratio', 'validation_ratio', 'test_ratio')
         )
         if method == 'temporal':
-            splits = split_temporal(samples, start, end, *ratios)
+            splits = split_temporal(
+                samples,
+                start,
+                end,
+                *ratios,
+                assignment=str(split.get('temporal_assignment', 'origin')),
+            )
         elif method == 'spatial':
             splits = split_spatial(
                 samples, start, end, *ratios, int(split.get('random_seed', ctx.seed))
