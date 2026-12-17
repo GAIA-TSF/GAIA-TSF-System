@@ -66,11 +66,11 @@ slope_stability:
       # start_date: "2019-01-01"
       # end_date: "2020-12-31"
       # Cadia 
-      # start_date: "2015-01-01"
-      # end_date: "2018-12-31"
-      # Jagersfontein: failure 
       start_date: "2015-01-01"
-      end_date: "2018-02-25"
+      end_date: "2018-12-31"
+      # Jagersfontein: failure 
+      # start_date: "2015-01-01"
+      # end_date: "2018-02-25"
 
     cumulative_los: false
     displacement_increment: false
@@ -304,7 +304,7 @@ static_topography:
   pi_window_size: 3
 
   results:
-    output_dir: "results/features"
+    output_dir: "results/topographic_features"
     raster_format: GTiff
     metadata_filename: "metadata.json"
 

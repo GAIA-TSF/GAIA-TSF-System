@@ -51,9 +51,9 @@ datasets:
       # - temperature_mean
       # - temp_7d_mean
       # Topographic context
-      # - dem
-      # - slope
-      # - pi # Topographic Position Index 
+      - dem
+      - slope
+      - pi # Topographic Position Index 
     # Predictors expressed relative to their value at the forecast origin,
     # x'_i = x_i - x_t (for LOS: y'_i = y_i - y_t). Targets are always the
     # change since the origin.

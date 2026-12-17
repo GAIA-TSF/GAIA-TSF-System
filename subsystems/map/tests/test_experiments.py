@@ -322,6 +322,13 @@ def test_alert_metrics_failure_and_no_failure_sites() -> None:
     stable = alert_metrics(
         series, window=('2018-01-01', '2018-04-01'), failure_date=None
     )
+    # The window end is inclusive: an alert on the last date still counts.
+    last = alert_metrics(
+        {**series, 'severity': np.array([0, 0, 0, 0, 2, 2])},
+        window=('2018-01-01', '2018-03-02'),
+        failure_date=None,
+    )
+    assert last['first_sustained_alert'] == '2018-03-02'
     assert stable['detection'] == 'not_applicable'
     assert stable['false_alert_episodes'] == 1
     quiet = alert_metrics(

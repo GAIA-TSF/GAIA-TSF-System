@@ -1383,7 +1383,8 @@ def alert_metrics(
     sustained: int = 2,
     warning_window_days: float | None = None,
 ) -> dict[str, Any]:
-    """Alert episodes in ``[window)``, truncated at the failure date.
+    """Alert episodes in ``[window]`` (end inclusive, as MAP's monitoring
+    window), truncated before the failure date.
 
     An episode is a run of consecutive acquisitions at severity >= ``level``.
     It is sustained when it lasts ``sustained`` acquisitions; it is confirmed
@@ -1400,7 +1401,10 @@ def alert_metrics(
     dates = series['dates'].astype('datetime64[D]')
     start, end = np.datetime64(window[0]), np.datetime64(window[1])
     failure = None if failure_date is None else np.datetime64(str(failure_date))
-    stop = end if failure is None else min(end, failure)
+    # Exclusive stop: the day after the window end, or the failure date.
+    stop = end + np.timedelta64(1, 'D')
+    if failure is not None:
+        stop = min(stop, failure)
     inside = (dates >= start) & (dates < stop)
     dates = dates[inside]
     alerted = series['severity'][inside] >= level
