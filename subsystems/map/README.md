@@ -28,7 +28,7 @@ Run DAG first. MAP reads the DAG features from `<experiment_dir>/results/`.
 Edit `subsystems/map/config.yaml`:
 
 - `dataset` and `model`: what to run. The command line can override both.
-- `forecast.horizon`: how many acquisitions ahead to forecast (1, 3 or 5).
+- `forecast.horizon`: how many acquisitions ahead to forecast (1, 3, 5, 7 or 10).
 - `datasets.<name>`:
   - `experiment_dir`: the experiment directory.
   - `mask_file`: the monitored area, in `static/`.
@@ -83,7 +83,7 @@ python3 subsystems/map/run_compare.py \
 
 | Stage | Experiment | Research questions |
 |---|---|---|
-| `e1` | Model optimisation: hyperparameter grid scored by validation skill vs persistence | RQ2, RQ4 |
+| `e1` | Model optimisation: hyperparameter grid scored by validation MAE gain over persistence (1 - MAE/MAE_constant) | RQ2, RQ4 |
 | `e2` | Forecasting benchmark: constant vs optimised TRF and LSTM, by lead | RQ1, RQ3 |
 | `e3` | Forecasting uncertainty: interval coverage and width at several levels | RQ6 |
 

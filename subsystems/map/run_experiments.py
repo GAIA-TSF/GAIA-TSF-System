@@ -1,8 +1,8 @@
-"""Command-line entry point: run research experiments E1-E3 from a plan.
+"""Command-line entry point: run research experiments E1-E4 from a plan.
 
 Example:
     python3 subsystems/map/run_experiments.py \
-        --plan subsystems/map/experiments/cadia.yaml --stage e1 e2 e3
+        --plan subsystems/map/experiments/cadia.yaml --stage e1 e2 e3 e4
 """
 
 from __future__ import annotations

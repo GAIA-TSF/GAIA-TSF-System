@@ -57,6 +57,10 @@ class LSTMModel(PredictiveModel):
         )
         self.best_epoch: int | None = None
         self.learning_rate = self._positive_float_from(optimizer, 'lr')
+        # L2 penalty (decoupled, AdamW) against overfitting; 0 = plain Adam.
+        self.weight_decay = float(optimizer.get('weight_decay', 0.0))
+        if self.weight_decay < 0:
+            raise ValueError('LSTM configuration weight_decay must be >= 0.')
         self.device = self._device(str(self.config.get('device', 'cpu')))
         self._network: Any | None = None
         self._feature_mean: np.ndarray | None = None
@@ -98,10 +102,17 @@ class LSTMModel(PredictiveModel):
         self._network = self._build_network(normalized_features.shape[-1]).to(
             self.device
         )
-        optimizer = self._torch.optim.Adam(
-            self._network.parameters(),
-            lr=self.learning_rate,
-        )
+        if self.weight_decay > 0:
+            optimizer = self._torch.optim.AdamW(
+                self._network.parameters(),
+                lr=self.learning_rate,
+                weight_decay=self.weight_decay,
+            )
+        else:
+            optimizer = self._torch.optim.Adam(
+                self._network.parameters(),
+                lr=self.learning_rate,
+            )
         criterion = self._masked_mse
         feature_tensor = self._torch.as_tensor(
             normalized_features, dtype=self._torch.float32

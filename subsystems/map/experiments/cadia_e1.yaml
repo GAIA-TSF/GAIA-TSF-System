@@ -1,0 +1,155 @@
+# E1 rerun with regularised grids (72 TRF + 36 LSTM), TSF common-mode reference.
+# Models: CONST (persistence), TRF, LSTM. The linear trend is not used (its
+# window length is arbitrary and it extrapolates the momentary trend).
+name: cadia_regularised_es        # new results folder (cadia_tsfref keeps the first E1)
+base_config: ../config.yaml
+dataset: slope_dataset
+models: [trf, lstm] 
+
+overrides:
+  datasets.slope_dataset.experiment_dir: /home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_cadia
+  datasets.slope_dataset.split.train_ratio: 0.6
+  datasets.slope_dataset.split.validation_ratio: 0.15
+  datasets.slope_dataset.split.test_ratio: 0.25
+  # datasets.slope_dataset.temporal_windows.calibration.end_date: '2017-07-01'
+  # datasets.slope_dataset.temporal_windows.monitoring.start_date: '2017-07-01'
+  plotting.enabled: true
+  explainability.enabled: false
+
+e1_model_optimisation:
+  # Leads are acquisitions after the origin (~12 days at Cadia). Kept at 3:
+  # the folds cover train + validation of the 50-acquisition calibration
+  # window, and fold 1 fits on ~5 origins (look-back 12, common samples);
+  # with purging it has 2 origins at lead 3 and none at lead 5.
+  horizon: 3
+  validation: folds            # rolling origins over train + validation; test unseen
+  folds: 3                     # (split: one fit on train, scored on validation)
+  common_samples: true         # all look-backs scored on the same rows
+  # Grids restricted to regularised settings. The first E1 (cadia_tsfref)
+  # showed train MAE gain 0.4-0.7 vs validation 0.06 for TRF (leaves of 5-20
+  # samples memorise pixels) and a gap up to 0.3 for large LSTMs, while
+  # 2 LSTM layers and hidden 64 brought no validation gain.
+  # Temporal behaviour: look-back 3 / 6 / 12 acquisitions (~1.5 / 3 / 6
+  # months at the ~15-day revisit) stays in both grids, so short memory vs
+  # seasonal-scale memory is decided by validation, not fixed.
+  search:
+    trf:                       # 3 x 4 x 3 x 2 = 72
+      look_back: [3, 6, 12]
+      max_depth: [3, 5, 10, 20]
+      min_samples_leaf: [5, 50, 100]   # >= 50 samples per leaf: no single-pixel leaves
+      max_features: [0.33, 1.0]          # 0.33 decorrelates the trees
+    lstm:                      # 3 x 3 x 2 x 2 = 36
+      look_back: [3, 6, 12]
+      hidden_size: [8, 16, 32]
+      dropout: [0.1, 0.3]                # on the LSTM output (one layer)
+      optimizer.weight_decay: [0.0001, 0.001]   # L2 (AdamW)
+  fixed:
+    trf:
+      n_estimators: 300
+      max_samples: 0.5         # each tree sees half of the rows (bagging)
+    lstm:
+      num_layers: 1
+      optimizer.lr: 0.001      # lr 3e-4 often stopped at epoch 1-2 (no learning)
+      training.batch_size: 256
+      training.epochs: 100
+      training.early_stopping_patience: 10   # on the holdout below; best weights kept
+  # Early stopping (LSTM) on spatial blocks held out of each fold's fit
+  # window, not on the scored fold validation (that made the LSTM score
+  # optimistic: the epoch was picked on the data it was scored on). Spatial,
+  # not temporal: a temporal holdout from the fit end leaves fold 1 with no
+  # lead-3 fitting targets. Blocks of 16 x 16 pixels limit the spatial
+  # autocorrelation between fitting and stopping pixels. Part of the journal
+  # key: earlier LSTM runs (stopped on the fold validation) are refitted.
+  # Train gain is measured on the fitting part only.
+  early_stopping_holdout:
+    fraction: 0.2
+    block_pixels: 16
+  # MAE gain = 1 - MAE_model / MAE_CONST (fraction of the persistence error
+  # removed; > 0 better than persistence), mean over leads.
+  # Winner: among candidates within `tolerance` of the highest validation
+  # gain (differences below the fold-to-fold noise), the one with the
+  # smallest generalisation gap (train - validation gain). Provisional 0.02.
+  selection:
+    tolerance: 0.02
+  complexity_axis:
+    trf: max_depth
+    lstm: hidden_size 
+
+# Deformation regimes (DESIGN.md): terciles of the absolute LOS rate of the
+# training period. E2 reports every metric per regime; E4 maps the MAE gain per regime.
+# Spatial strata, not per-pixel classes: the rate of each pixel is replaced by
+# the median rate within `smoothing_radius_m`, terciles are taken of that, and
+# connected regions smaller than `min_region_m2` are merged into the
+# neighbouring regime. 30 m / 2500 m2 on Cadia (10 m pixels): 3 / 10 / 12
+# regions instead of 60 / 110 / 85, still ~2,300 pixels per regime.
+# Outputs: regimes/{regimes.tif, regime_rate.tif, pixel_rate.tif, regimes.json, regimes.png}.
+regimes:
+  period: train              # train (training split only) | calibration
+  min_valid_fraction: 0.8    # provisional: pixels with fewer valid dates get no regime
+  quantiles: [0.333, 0.667]  # G1 | G2 | G3
+  smoothing_radius_m: 30     # provisional; 0 = per-pixel rate
+  min_region_m2: 2500        # provisional; 0 = keep every region
+
+# E2: constant (persistence), TRF and LSTM, leads 1..7 (~3 months), E1 winners.
+e2_benchmark:
+  horizon: 7
+  # Score every lead on the same (pixel, origin) rows: origins observed at all
+  # seven leads (comparable lead curves).
+  # Origins per lead (calibration 50 acquisitions -> train 30 / validation 7 /
+  # test 13; monitoring 27 after 2017-04-01): test 13 - lead, monitoring
+  # 27 - lead. Lead 7: test 6, monitoring 20. Validation has no lead-7
+  # targets: LSTM early stopping uses leads 1-6, and E3 has no interval at
+  # lead 7. Read long leads mainly on the monitoring set.
+  common_origins: true
+  # Exploratory: a separate pass at horizon 10 (~4 months), own models,
+  # e2_benchmark/exploratory_h10/benchmark.csv. Every observed row per lead
+  # (no common origins); lead 10: test 3, monitoring 17 origins (column
+  # origin_dates). Not used by E3/E4.
+  exploratory_horizon: 10
+  # Optional: settings used instead of the E1 winner (best.json unchanged);
+  # E1 `fixed` settings still apply. Settings used: e2_benchmark/settings.json.
+  # selected:
+  #   lstm: {look_back: 3, hidden_size: 16, dropout: 0.1, optimizer.weight_decay: 0.001}
+
+# E3: prediction intervals per model, lead and regime (split conformal,
+# Mondrian by regime): offsets = quantiles of the calibration residuals
+# (observed - predicted) of the same model, lead and regime; interval =
+# forecast + offsets. Calibrated on the test split (13 acquisitions, every
+# lead 1-7 has residuals; validation has none at lead 7 and its LSTM
+# residuals are optimistic after early stopping) and evaluated on the
+# untouched monitoring period.
+# Outputs: e3_uncertainty/{intervals.csv, interval_offsets.csv,
+# reliability.png, interval_width.png, forecast_intervals.png}.
+e3_uncertainty:
+  interval_levels: [0.5, 0.9]  # nested bands in the fan charts
+  calibration: test            # test | validation
+  by_regime: true              # offsets per regime G1-G3 (option B)
+  figure:
+    history: 12                # acquisitions shown before the origin
+    # origin_date: '2018-01-20'  # default: latest monitoring origin complete in every regime
+  # Anomaly detection (Level-1): each observation against the forecast
+  # issued `lead` acquisitions earlier. Standardised residual
+  # z = (observed - forecast - mu) / sigma, mu and sigma from the
+  # calibration-split residuals of the same model, lead and regime (robust:
+  # median and 1.4826 x MAD, so a few extreme residuals do not widen sigma); flagged
+  # when |z| > threshold. The threshold is set per model by
+  # `false_positive_rate` (share of normal pixels flagged, same for every
+  # model) unless `z_threshold` fixes it. Outputs: anomalous_fraction.csv,
+  # anomaly_thresholds_lead<k>.csv (mu, sigma, z threshold),
+  # anomalous_fraction_lead<k>.png and anomalous_fraction_leads.png.
+  anomaly:
+    lead: [1, 3, 7]              # warning lead times; one figure compares them
+    z_threshold: 2.0             # fixed Level-1 threshold |z| > 2 (project definition)
+    false_positive_rate: 0.05    # used only without z_threshold
+    center: true                 # subtract mu (calibration bias) before scaling
+    scale: mad                   # sigma = 1.4826 x MAD, mu = median (robust); std = mean / standard deviation
+    direction: two-sided         # two-sided | negative | positive
+    failure_zone: static/TSF_Slope_Failure_area_Cadia_Gold_AUS.gpkg
+    failure_date: '2018-03-09'
+
+# E4: MAE gain 1 - MAE_ML / MAE_CONST per regime and lead, from E2 (no training).
+# Outputs: e4_added_value/{gain.csv, gain_heatmaps_<evaluation>.png}.
+e4_added_value:
+  references: [constant]
+  colour_limits: [-0.5, 0.5]
+  # leads: [1, 3, 5]         # default: all E2 leads

@@ -57,7 +57,7 @@ slope_stability:
       #   tsf: the TSF mask; removes the shift shared by the whole TSF
       #        (atmosphere and whole-dam motion): LOS becomes motion
       #        relative to the TSF as a whole. Recompute all temporal features.
-      common_mode_reference: stable
+      common_mode_reference: tsf
   feature_engineering:
     # Retrospective 2-D products only. Select an explicit historical range
     # before enabling them; never use these as monitoring model inputs.

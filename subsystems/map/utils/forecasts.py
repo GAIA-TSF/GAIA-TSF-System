@@ -161,7 +161,7 @@ def lead_metrics(
                 if key != 'valid_count'
             }
         )
-        row['mae_skill_vs_constant'] = (
+        row['mae_gain_vs_constant'] = (
             None
             if not model['valid_count'] or not baseline['mae']
             else 1.0 - model['mae'] / baseline['mae']

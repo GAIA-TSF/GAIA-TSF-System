@@ -43,6 +43,7 @@ def test_experiments_e1_to_e3(slope_project: Path, tmp_path: Path) -> None:
     base = project_config(slope_project, 'slope_dataset', 'trf')
     base.pop('_config_path')
     base['plotting']['enabled'] = False
+    base.setdefault('explainability', {})['enabled'] = False
     (tmp_path / 'map.yaml').write_text(yaml.safe_dump(base))
     plan_path = tmp_path / 'plan.yaml'
     plan_path.write_text(
@@ -65,6 +66,7 @@ def test_experiments_e1_to_e3(slope_project: Path, tmp_path: Path) -> None:
                         }
                     },
                     'complexity_axis': {'trf': 'max_depth', 'lstm': 'hidden_size'},
+                    'early_stopping_holdout': {'fraction': 0.25, 'block_pixels': 2},
                 },
                 'e2_benchmark': {
                     'horizon': 3,
@@ -86,17 +88,31 @@ def test_experiments_e1_to_e3(slope_project: Path, tmp_path: Path) -> None:
     # Common samples: the persistence score is identical for every candidate.
     assert len({row['constant_validation_mae'] for row in summary}) == 1
     for row in summary:
-        assert float(row['validation_skill']) <= 1.0
+        assert float(row['validation_gain']) <= 1.0
     lstm_epochs = [float(r['epochs_run']) for r in summary if r['model'] == 'lstm']
     assert max(lstm_epochs) <= 4
     best = json.loads((output / 'e1_model_optimisation' / 'best.json').read_text())
     assert set(best['best']) == {'trf', 'lstm'}
-    best_skill = max(
-        float(r['validation_skill']) for r in summary if r['model'] == 'trf'
+    best_gain = max(
+        float(r['validation_gain']) for r in summary if r['model'] == 'trf'
     )
-    assert best['best']['trf']['validation_skill'] == pytest.approx(best_skill)
+    assert best['best']['trf']['validation_gain'] == pytest.approx(best_gain)
     assert best['best']['lstm']['params']['training.early_stopping_patience'] == 1
-    for name in ('skill_vs_look_back.png', 'skill_vs_complexity.png'):
+    assert best['early_stopping_holdout'] == {'fraction': 0.25, 'block_pixels': 2}
+    journal_records = [
+        json.loads(line)
+        for line in (output / 'e1_model_optimisation' / 'candidates.jsonl')
+        .read_text()
+        .splitlines()
+    ]
+    for record in journal_records:
+        if record['model'] == 'lstm':  # early stopping on held-out pixel blocks
+            assert record['early_stopping']['block_pixels'] == 2
+            assert record['key'].endswith('|stop=blocks:0.25:2')
+        else:  # TRF does not stop early: fits the whole window, key unchanged
+            assert record['early_stopping'] is None
+            assert '|stop=' not in record['key']
+    for name in ('gain_vs_look_back.png', 'gain_vs_complexity.png'):
         assert (output / 'e1_model_optimisation' / name).is_file()
     assert (output / 'e1_model_optimisation' / 'best_config.yaml').is_file()
 
@@ -198,3 +214,50 @@ def test_baseline_forecasts_mean_and_trend() -> None:
     assert np.isnan(trend[2])  # a trend needs two valid values
     with pytest.raises(ValueError):
         baseline_forecasts(target, series, origin, future, 'linear_trend', 1)
+
+
+def test_e2_selected_settings_override_e1_winner(
+    slope_project: Path, tmp_path: Path
+) -> None:
+    base = project_config(slope_project, 'slope_dataset', 'trf')
+    base.pop('_config_path')
+    base['plotting']['enabled'] = False
+    base.setdefault('explainability', {})['enabled'] = False
+    (tmp_path / 'map.yaml').write_text(yaml.safe_dump(base))
+    plan_path = tmp_path / 'plan.yaml'
+    plan_path.write_text(
+        yaml.safe_dump(
+            {
+                'name': 'selected',
+                'base_config': 'map.yaml',
+                'dataset': 'slope_dataset',
+                'models': ['trf'],
+                'e1_model_optimisation': {
+                    'horizon': 1,
+                    'search': {'trf': {'look_back': [1, 3], 'max_depth': [2, 4]}},
+                    'fixed': {'trf': {'min_samples_leaf': 3}},
+                },
+                'e2_benchmark': {
+                    'horizon': 1,
+                    'selected': {'trf': {'look_back': 2, 'max_depth': 3}},
+                },
+            }
+        )
+    )
+    plan = load_plan(plan_path)
+    run_experiments(plan, ('e1',))
+    output = slope_project / 'results' / 'experiments' / 'selected'
+    best_path = output / 'e1_model_optimisation' / 'best.json'
+    best_before = best_path.read_text()
+    run_experiments(plan, ('e2',))
+
+    assert best_path.read_text() == best_before  # E1 results untouched
+    trained = json.loads(
+        (slope_project / 'results/models/selected_e2_trf/experiment.json').read_text()
+    )
+    assert trained['look_back'] == 2
+    used = json.loads((output / 'e2_benchmark' / 'settings.json').read_text())
+    assert used['trf'] == {
+        'source': 'e2_benchmark.selected',
+        'params': {'min_samples_leaf': 3, 'look_back': 2, 'max_depth': 3},
+    }

@@ -1,63 +1,134 @@
-# MAP research experiments on Cadia (slope stability, cumulative InSAR LOS).
+# MAP research experiments on Cadia: simplified design (see DESIGN.md).
 #   python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml
-# Stages run in order; E2 reads the E1 winners, E3 reads the E2 models.
-# Outputs: <experiment_dir>/results/experiments/<name>/{e1_model_optimisation,
-# e2_benchmark,e3_uncertainty}; MAP models and forecasts as <name>_<stage>_<model>.
-name: cadia
+#
+# STATUS: design plan. The current run_experiments.py implements the previous
+# design (e1 grid search, e2 single horizon, e3 intervals). The stages below
+# (multi-horizon E2, E3 replay) still need implementing; regimes, E2 per
+# regime and E4 run from cadia_e1.yaml. DESIGN.md lists what exists.
+#
+# Outputs: <experiment_dir>/results/experiments/<name>/{regimes,
+# e1_model_optimisation,e2_forecasting,e3_anomaly_detection,e4_added_value}.
+name: cadia_regimes
 base_config: ../config.yaml   # relative to this file
-dataset: slope_dataset        # its experiment_dir must point to Cadia
-models: [trf, lstm]           # learned models; constant (persistence) is always included
-# Dotted overrides of the base config, applied to every stage.
+dataset: slope_dataset
+# CONST is the untrained baseline; TRF and LSTM are learned (TREND dropped).
+models: [constant, trf, lstm]
 overrides:
   datasets.slope_dataset.experiment_dir: /home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_cadia
   plotting.enabled: true
   explainability.enabled: false
 
-# E1 (RQ2 look-back, RQ4 complexity): full grids, one fit per candidate on
-# the temporal train split, scored on the validation split (test unseen).
-# Selection: highest mean validation skill 1 - MAE_model/MAE_constant over leads.
+# Identical for all models and experiments. Base config features:
+# cumulative_los_current, velocity_lag1-3, acceleration_lag1-3.
+forecasting:
+  strategy: fixed_origin_direct   # one issued forecast per origin; later
+                                  # observations never update it
+  target: change_from_origin      # predict y(t+h) - y(t); y_hat = y(t) + change
+  split: temporal                 # base config: 0.70 / 0.15 / 0.15 of calibration
+  common_origins: true            # identical origins, target dates and pixels for
+                                  # all models, per horizon and regime
+
+# Deformation regimes (Fig. 1). Rates from the training period only, so the
+# grouping never sees validation, test or monitoring data. Relative regimes,
+# not stability or safety categories. The same models serve all groups.
+regimes:
+  rate: linear_trend              # least-squares LOS slope per pixel, mm/year
+  period: train                   # training split of the calibration window
+  statistic: absolute             # |rate|
+  min_valid_fraction: 0.8         # pixels with fewer valid training dates: no regime
+  smoothing_radius_m: 30          # spatial strata: median rate within 30 m
+  min_region_m2: 2500             # merge smaller connected regions into neighbours
+  groups:                         # terciles of |rate| over TSF-mask pixels
+    G1: {label: stable or nearly stable, quantiles: [0.0, 0.333]}
+    G2: {label: moderately deforming,    quantiles: [0.333, 0.667]}
+    G3: {label: strongly deforming,      quantiles: [0.667, 1.0]}
+
+# E1: reuse existing optimisation; no new grid search.
 e1_model_optimisation:
+  mode: reuse                     # reuse (settings below) | search (grid below)
   horizon: 3
-  validation: split      # split (one fit per candidate) | folds (rolling origin)
-  # folds: 3             # used only with validation: folds
-  # Fit and score every candidate on the rows valid for the longest look-back,
-  # so look-backs differ only in the history they see.
-  common_samples: true
-  search:                # 3 x 2 x 4 x 4 = runs
+  selection_criterion: validation_mae   # mean over leads, common validation samples
+  selected:
     trf:
-      look_back: [3, 6, 12]
-      n_estimators: [100, 200]
-      max_depth: [5, 10, 20, 100]
-      min_samples_leaf: [1, 2, 5, 10]
-    lstm:                # 3 x 3 x 2 x 2 x 3 = runs
-      look_back: [3, 6, 12]
-      hidden_size: [16, 32, 64]
-      num_layers: [1, 2]
-      dropout: [0.0, 0.2]
-      optimizer.lr: [0.0003, 0.001, 0.003]
-  fixed:                 # applied to every candidate (dotted keys)
+      look_back: 12
+      n_estimators: 200
+      max_depth: 5
+      min_samples_leaf: 10
+    lstm:
+      look_back: 3
+      hidden_size: 16
+      num_layers: 1
+      dropout: 0.0
+      optimizer.lr: 0.0003
+  fixed:
     lstm:
       training.batch_size: 256
       training.epochs: 50
-      training.early_stopping_patience: 5  # on validation loss; best weights kept
-  complexity_axis:       # x-axis of skill_vs_complexity.png (RQ4)
-    trf: max_depth
-    lstm: hidden_size
+      training.early_stopping_patience: 5   # on validation loss; best weights kept
+  # Grid behind the selected settings, for mode: search or a verification rerun.
+  common_samples: true
+  search:
+    trf:                          # 3 x 1 x 3 x 2 = 18
+      look_back: [3, 6, 12]
+      n_estimators: [200]
+      max_depth: [5, 10, 20]
+      min_samples_leaf: [10, 50]
+    lstm:                         # 3 x 3 x 1 x 1 x 2 = 18
+      look_back: [3, 6, 12]
+      hidden_size: [16, 32, 64]
+      num_layers: [1]
+      dropout: [0.0]
+      optimizer.lr: [0.0003, 0.001]
 
-# E2 (RQ1 model, RQ3 horizon): constant vs optimised TRF and LSTM.
-# Same horizon as E1. Models are direct per lead, so one run at horizon 3
-# reports leads 1..3 (RQ3: accuracy vs lead).
-# Evaluation sets: held-out test split, and the monitoring period after calibration.
-e2_benchmark:
+# E2: forecasting capacity on held-out normal calibration data (test split).
+e2_forecasting:
+  horizons: [1, 3, 5, 7]          # acquisitions; durations from acquisition dates.
+  exploratory_horizon: 10         # separate pass; 3 test / 17 monitoring origins
+  # One model per horizon with the E1 settings. Persistence needs no
+  # training. Leads 1..H of each horizon model are evaluated on common origins.
+  evaluation: test
+  metrics: [mae, rmse, bias]      # primary: MAE [mm], per regime and horizon
+  intervals:
+    level: 0.9                    # central empirical interval
+    calibration: validation       # residual quantiles per model and lead; never test
+    metrics: [coverage, width]
+  figures:
+    mae_vs_horizon: true          # Fig. 2: panels G1, G2, G3; four model curves
+    trajectories:                 # Fig. 3: 3 pixels x 3 regimes
+      pixels_per_regime: 3
+      selection: regime_median_rate   # training-period |rate| closest to the regime
+                                      # median, complete training history
+      show_intervals: true
+
+# E3: anomaly detection before the Cadia failure (monitoring period).
+e3_anomaly_detection:
   horizon: 3
-  # Untrained statistical baselines from the target's own history, scored on
-  # the same rows as the models (RQ1: does ML beat simple statistics?).
-  # window: acquisitions ending at the forecast origin.
-  baselines:
-    trailing_mean: {window: 5}   # mean of the window, same for every lead
-    linear_trend: {window: 6}    # least-squares line in time, extrapolated
+  failure_date: '2018-03-09'
+  failure_zone: static/TSF_Slope_Failure_area_Cadia_Gold_AUS.gpkg
+  replay: sequential              # acquisition by acquisition; models frozen
+  reference_updating: TODO        # open: common predefined policy preserving
+                                  # historical normal behaviour (DESIGN.md, item 1)
+  standardisation:                # z = (e - mu_h) / sigma_h per model and lead
+    source: validation            # normal calibration residuals
+    statistics: [mean, std]
+  threshold:
+    calibration: validation       # normal residuals
+    false_positive_rate: 0.05     # provisional; per pixel and acquisition, same for all models
+  alerting: gaia_tsf              # identical methodology for all models (ALE)
+  maps:                           # Fig. 4: same dates and colour scale for all models
+    dates: last_n                 # last_n | list
+    last_n: 6
+    z_limits: [-5, 5]
+  anomalous_fraction:             # time series of the share of anomalous pixels
+    areas: [tsf_mask, failure_zone]
+  metrics: [first_sustained_alert, warning_lead_time]
+  # Forecasting MAE is not evaluated during abnormal deformation.
 
-# E3 (RQ6): per-lead intervals from validation residual quantiles, scored on
-# the E2 evaluation rows (coverage, width, interval score).
-e3_uncertainty:
-  interval_levels: [0.5, 0.8, 0.9, 0.95]
+# E4: added value of ML over CONST (no training; reads E2).
+e4_added_value:
+  gain: mae                       # MAE gain = 1 - MAE_ML / MAE_ref
+  references: [constant]
+  learned: [trf, lstm]
+  heatmaps:                       # Fig. 5: 2 x 2; rows G1..G3, columns horizons
+    colour_limits: [-0.5, 0.5]
+    centre: 0.0
