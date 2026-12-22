@@ -78,23 +78,62 @@ python3 subsystems/map/run_compare.py \
 
 ## Research experiments
 
-`run_experiments.py` runs three experiments from a plan file, for example
-`experiments/cadia.yaml`:
+`run_experiments.py` runs the paper-1 experiments from a plan file:
+`experiments/cadia.yaml` (failure site) and `experiments/western_platinum.yaml`
+(no-failure site, reuses the Cadia E1 optima).
 
 | Stage | Experiment | Research questions |
 |---|---|---|
+<<<<<<< HEAD
 | `e1` | Model optimisation: hyperparameter grid scored by validation MAE gain over persistence (1 - MAE/MAE_constant) | RQ2, RQ4 |
 | `e2` | Forecasting benchmark: constant vs optimised TRF and LSTM, by lead | RQ1, RQ3 |
 | `e3` | Forecasting uncertainty: interval coverage and width at several levels | RQ6 |
+=======
+| `e1` | Model optimisation: TRF and LSTM grids (18 + 18), scored by mean validation FSS = 1 − MAE/MAE<sub>persistence</sub> | RQ2, RQ4 |
+| `e2` | Forecasting benchmark: persistence (H10), TRF and LSTM at H1, H3, H5, H10, trailing-mean and linear-trend baselines; MAE, RMSE, bias, FSS by lead on the test block | RQ1, RQ3 |
+| `e3` | Forecasting uncertainty: intervals from validation residual quantiles; PICP, MPIW, coverage deviation, bias, residual temporal variability | RQ6 |
+| `e4` | Early warning: frozen H3 models replay monitoring; z-scores and per-model L1 thresholds; ALE engine B alerts; warning lead time and false-alert burden | RQ7 |
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 ```bash
 python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml            # all stages
 python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml --stage e1 --models trf
+python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/western_platinum.yaml --stage e2 e3 e4
+python3 subsystems/map/run_experiments.py \
+    --plan subsystems/map/experiments/cadia.yaml subsystems/map/experiments/western_platinum.yaml \
+    --stage e4 --e4-summary <dir>                                                                  # Fig. 8
 ```
 
-E2 uses the E1 winners and E3 uses the E2 models, so run the stages in order.
-E1 records each finished candidate, so a rerun skips it. Results go to
+Run the stages in order: E2 uses the E1 optima, E3 the E2 models, and E4
+the frozen E2 three-step models. E1 records each finished candidate, and E2
+skips a run whose model and forecasts already match the configuration, so a
+rerun only does the missing work. Results go to
 `results/experiments/<name>/`.
+
+Key settings for paper 1, set in the plans:
+
+- `split.temporal_assignment: target`: each (origin, lead) row belongs to
+  the train, validation or test block that contains its target date. Cadia's
+  calibration window has about 50 dates, so with origin-based blocks lead 10
+  would have no validation or test rows. No training target falls inside
+  validation or test, and every predictor is known at the origin.
+  `split_date_ranges` in `experiment.json` records the target dates of each
+  block.
+- `origin_relative_features: [cumulative_los_current]`: the LOS history is
+  given relative to the origin, `y'_i = y_i − y_t`. The target is always the
+  change `y(t+h) − y(t)`.
+- E2 compares models on identical rows at every lead (the same origins,
+  target dates and pixels for all models). `benchmark.csv` labels each row
+  `lead_curve` (all leads of the H10 models) or `horizon_specific` (a shorter
+  model at its own horizon). `results_table.csv` is the manuscript table.
+- E4 stays on the MAP side of the boundary. MAP writes `calibration.json`
+  (μ<sub>h</sub>, σ<sub>h</sub> and the per-model L1 z threshold, exceeded by
+  the same fraction of normal residuals for every model), the replays, and
+  one `ale/<model>/ale.yaml` per model. ALE (the `ale-dev` branch,
+  `subsystems/ale`) runs as a separate process when `ale.run: true`. Its
+  `sectors.csv` gives `evaluation.csv`: first sustained alert, warning lead
+  time, false-alert burden, alert duration and spatial coherence. Without
+  ALE, the stage writes everything except `evaluation.csv`.
 
 ## Results
 

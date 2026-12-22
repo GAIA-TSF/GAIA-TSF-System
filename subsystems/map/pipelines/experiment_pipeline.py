@@ -1,23 +1,31 @@
-"""Research experiments E1-E3 on one KV dataset, driven by an experiment plan.
+"""Research experiments E1-E4 on one KV dataset, driven by an experiment plan.
+
+Phase A, calibration period (normal deformation):
 
 E1 model optimisation (RQ2 look-back, RQ4 complexity)
     Every candidate of the full ``search.<model>`` grid is fitted on the
     temporal train split and scored on the validation split (test unseen),
     or on expanding-window folds. By default all candidates use the same
     (origin, pixel) rows: those valid for the longest look-back. The score is
+<<<<<<< HEAD
     the mean over leads of the MAE gain ``1 - MAE_model / MAE_constant``
     (the fraction of the persistence error removed; > 0 better than
     persistence); train gain minus validation gain is the generalisation
     gap. ``selection.tolerance`` picks the best-generalising candidate among
     the near-best (``_select_winner``).
+=======
+    the mean over leads of the Forecast Skill Score ``FSS = 1 - MAE_model /
+    MAE_persistence``; train minus validation FSS is the generalisation gap.
+    The highest mean validation FSS per model is the optimised setting.
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 E2 forecasting benchmark (RQ1 model, RQ3 horizon)
-    Persistence (constant) and the E1-optimised models are retrained at one
-    horizon; direct per-lead forecasts cover every shorter horizon. Optional
-    untrained statistical baselines (trailing mean, linear-trend
-    extrapolation) are computed from the target's own history. Errors are
-    compared per lead on identical rows of the held-out test split and of the
-    monitoring period after calibration.
+    Persistence once at the longest horizon and every E1-optimised model at
+    every horizon (direct multi-step). Optional untrained statistical
+    baselines (trailing mean, linear trend). MAE, RMSE, bias and FSS per lead
+    on identical rows of the held-out test split: every lead of the
+    longest-horizon models (error growth), and each shorter-horizon model at
+    its own horizon. Durations are measured from the acquisition dates.
 
     With a ``regimes`` plan section, pixels are grouped by the absolute
     LOS rate of the training period (terciles: G1 stable .. G3 strongly
@@ -27,6 +35,7 @@ E2 forecasting benchmark (RQ1 model, RQ3 horizon)
     (pixel, origin) rows.
 
 E3 forecasting uncertainty (RQ6)
+<<<<<<< HEAD
     For each E2 model, per-lead intervals at several nominal levels are built
     from validation residual quantiles (as MAP does for ``interval_level``) and
     scored on the E2 evaluation rows: coverage, mean width, interval score.
@@ -35,15 +44,31 @@ E4 added value of machine learning
     No training. From the E2 benchmark, the MAE gain
     ``1 - MAE_ML / MAE_reference`` of each learned model over persistence
     (default reference), per regime and lead, drawn as heatmaps.
+=======
+    Per-lead intervals from validation residual quantiles, scored on the E2
+    test rows: PICP, MPIW, coverage deviation, interval score, bias and
+    residual temporal variability. No additional training.
+
+Phase B, monitoring period:
+
+E4 early-warning benchmark (RQ7)
+    Frozen E2 models replay the monitoring period at one lead. MAP writes
+    standardised residuals ``z = (e - mu_h) / sigma_h`` (calibration
+    statistics), a model-specific L1 threshold calibrated to a common
+    false-alert rate on normal residuals, and one ALE configuration per model.
+    ALE's three-level engine (run separately) issues the alerts; MAP reads
+    them back for first sustained alert, warning lead time, false-alert
+    burden, alert duration and spatial coherence.
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 """
 
 from __future__ import annotations
 
 import copy
 import csv
-from dataclasses import dataclass
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -76,12 +101,14 @@ from subsystems.map.utils.forecasts import (
     write_json,
 )
 
-
 LOGGER = logging.getLogger(__name__)
 LEARNED = ('trf', 'lstm')
 BASELINES = ('trailing_mean', 'linear_trend')
 STAGES = ('e1', 'e2', 'e3', 'e4')
+<<<<<<< HEAD
 TREND = 'linear_trend'  # E2 baseline used as the TREND reference model
+=======
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 
 # --- plan ---------------------------------------------------------------------
@@ -101,20 +128,26 @@ def load_plan(path: str | Path) -> dict[str, Any]:
     if unknown:
         raise ValueError(f'Plan models must be among {LEARNED}, not {unknown}.')
     plan['models'] = models
+    plan['_plan_dir'] = str(plan_path.parent)
     base = Path(str(plan['base_config'])).expanduser()
     plan['base_config'] = str(base if base.is_absolute() else plan_path.parent / base)
     return plan
 
 
 def stage_config(
-    plan: dict[str, Any], stage: str, model: str, horizon: int
+    plan: dict[str, Any],
+    stage: str,
+    model: str,
+    horizon: int,
+    tag: str | None = None,
 ) -> dict[str, Any]:
-    """MAP configuration for one stage and model; artefacts are namespaced."""
+    """MAP configuration for one stage and model; artefacts are namespaced
+    ``<plan>_<stage>_<model>[_<tag>]``."""
     config = load_config(
         plan['base_config'],
         plan['dataset'],
         model,
-        f'{plan["name"]}_{stage}_{model}',
+        f'{plan["name"]}_{stage}_{model}' + (f'_{tag}' if tag else ''),
     )
     config['forecast']['horizon'] = int(horizon)
     for key, value in (plan.get('overrides') or {}).items():
@@ -506,7 +539,9 @@ def _candidate_scores(rows: list[dict[str, Any]]) -> dict[str, float | None]:
 
 
 def _grid_names(grids: dict[str, list[dict[str, Any]]]) -> list[str]:
-    return list(dict.fromkeys(name for grid in grids.values() for p in grid for name in p))
+    return list(
+        dict.fromkeys(name for grid in grids.values() for p in grid for name in p)
+    )
 
 
 def _mean_or_none(values: list[Any]) -> float | None:
@@ -535,6 +570,7 @@ def _read_journal(path: Path) -> dict[str, dict[str, Any]]:
 # --- E2: forecasting benchmark -----------------------------------------------------
 
 
+<<<<<<< HEAD
 def run_e2(plan: dict[str, Any]) -> list[dict[str, Any]]:
     """Retrain persistence and the E1-optimised models; compare per lead.
 
@@ -753,6 +789,130 @@ def _write_regime_rasters(
             output / name, 'w', dtype='float32', nodata=np.nan, **profile
         ) as target:
             target.write(np.where(group > 0, values, np.nan).astype(np.float32), 1)
+=======
+MODEL_CODES = {'constant': 'C', 'trf': 'T', 'lstm': 'L'}
+
+
+@dataclass(frozen=True)
+class Run:
+    """One E2 configuration: a model trained at one horizon."""
+
+    model: str
+    horizon: int
+
+    @property
+    def tag(self) -> str:
+        return f'h{self.horizon:02d}'
+
+    @property
+    def key(self) -> str:
+        return f'{self.model}_{self.tag}'
+
+    @property
+    def run_id(self) -> str:
+        return f'E2-{MODEL_CODES[self.model]}-H{self.horizon:02d}'
+
+
+def e2_horizons(plan: dict[str, Any]) -> list[int]:
+    """``e2_benchmark.horizons`` (or the single legacy ``horizon``), sorted."""
+    spec = plan['e2_benchmark']
+    values = spec.get('horizons') or [spec['horizon']]
+    return sorted({int(value) for value in values})
+
+
+def e2_runs(plan: dict[str, Any]) -> list[Run]:
+    """Persistence once at ``constant_horizon`` (default: the longest), then
+    every learned model at every horizon."""
+    horizons = e2_horizons(plan)
+    constant = int(plan['e2_benchmark'].get('constant_horizon', horizons[-1]))
+    return [
+        Run('constant', constant),
+        *(Run(model, horizon) for model in plan['models'] for horizon in horizons),
+    ]
+
+
+def run_config(plan: dict[str, Any], run: Run) -> dict[str, Any]:
+    return stage_config(plan, 'e2', run.model, run.horizon, run.tag)
+
+
+def e1_best(plan: dict[str, Any]) -> dict[str, Any]:
+    """E1 optima: this plan's, or ``e2_benchmark.optimised_from`` (a best.json
+    of another site, e.g. Cadia settings reused at Western Platinum)."""
+    source = plan['e2_benchmark'].get('optimised_from')
+    if source:
+        path = Path(str(source)).expanduser()
+        if not path.is_absolute():
+            path = Path(plan['_plan_dir']) / path
+    else:
+        path = output_dir(plan) / 'e1_model_optimisation' / 'best.json'
+    if not path.is_file():
+        raise FileNotFoundError(f'E1 optima not found: {path}. Run E1 first.')
+    return json.loads(path.read_text())['best']
+
+
+def run_e2(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Train and forecast every E2 run; compare per lead on common rows.
+
+    Two comparisons share one population per lead (identical origins, target
+    dates and pixels for every model that forecasts that lead):
+
+    - ``lead_curve``: every lead of the longest-horizon models, with
+      persistence and the statistical baselines (RQ3 error growth).
+    - ``horizon_specific``: each shorter-horizon model at its own last lead.
+    """
+    spec = plan['e2_benchmark']
+    runs = e2_runs(plan)
+    learned = {run.model for run in runs if run.model != 'constant'}
+    best = e1_best(plan) if learned else {}
+    output = output_dir(plan) / 'e2_benchmark'
+    output.mkdir(parents=True, exist_ok=True)
+    registry = []
+    for run in runs:
+        config = run_config(plan, run)
+        if run.model != 'constant':
+            if run.model not in best:
+                raise KeyError(f'E1 has no optimised setting for {run.model}.')
+            config['models'][run.model] = apply_params(
+                config['models'][run.model], best[run.model]['params']
+            )
+        ctx = MapContext.from_config(config)
+        if spec.get('skip_existing', True) and _run_is_current(ctx):
+            LOGGER.info('E2 %s: outputs are current, skipped', run.run_id)
+        else:
+            LOGGER.info('E2 %s: training and forecasting', run.run_id)
+            run_learning(config)
+            run_inference(config)
+        registry.append(
+            {
+                'run_id': run.run_id,
+                'model': run.model,
+                'horizon': run.horizon,
+                'experiment': ctx.experiment_name,
+                'model_config': json.dumps(ctx.model_config, sort_keys=True),
+            }
+        )
+    _write_csv(output / 'runs.csv', registry)
+
+    rows = e2_metrics(plan)
+    _write_csv(output / 'benchmark.csv', rows)
+    _write_csv(output / 'results_table.csv', _e2_results_table(plan, rows))
+    _plot_e2(output, rows)
+    return rows
+
+
+def _run_is_current(ctx: MapContext) -> bool:
+    """Trained model and forecasts exist and match the configuration."""
+    path = ctx.model_dir / 'experiment.json'
+    if not path.is_file() or not (ctx.forecast_dir / 'residuals.npz').is_file():
+        return False
+    trained = json.loads(path.read_text())
+    expected = {
+        **ctx.identity(),
+        'feature_names': ctx.feature_names,
+        'model_config': ctx.model_config,
+    }
+    return all(trained.get(key) == value for key, value in expected.items())
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 
 @dataclass(frozen=True)
@@ -763,54 +923,75 @@ class _TargetStack:
 
 def evaluation_sets(
     plan: dict[str, Any],
+<<<<<<< HEAD
     horizon: int,
     stage: str = 'e2',
     common_origins: bool | None = None,
 ) -> dict[str, dict[str, dict[str, np.ndarray]]]:
     """E2 residual tables on identical rows per evaluation set.
+=======
+) -> dict[str, dict[int, dict[str, dict[str, np.ndarray]]]]:
+    """E2 residual tables on identical rows: ``{evaluation: {lead: {run: table}}}``.
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
-    ``test``: held-out reference test split. ``monitoring``: forecasts issued
-    on or after the calibration end date whose target is in the monitoring
-    window, so no row was used in fitting or interval calibration.
+    ``test``: held-out normal test split of the calibration window (the E2
+    population). ``monitoring`` (optional, ``e2_benchmark.evaluations``):
+    forecasts issued on or after the calibration end with targets in the
+    monitoring window. At each lead, rows are intersected over every run
+    that forecasts the lead, then over the defined baselines.
     """
+<<<<<<< HEAD
     models = ('constant', *plan['models'])
     contexts = {
         name: MapContext.from_config(stage_config(plan, stage, name, horizon))
         for name in models
     }
+=======
+    spec = plan['e2_benchmark']
+    runs = e2_runs(plan)
+    contexts = {run.key: MapContext.from_config(run_config(plan, run)) for run in runs}
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
     tables = {
-        name: read_table(ctx.forecast_dir / 'residuals')
-        for name, ctx in contexts.items()
+        key: read_table(ctx.forecast_dir / 'residuals') for key, ctx in contexts.items()
     }
+    constant = runs[0]
     calibration_end = str(
-        contexts['constant'].dataset['temporal_windows']['calibration']['end_date']
+        contexts[constant.key].dataset['temporal_windows']['calibration']['end_date']
     )
     selectors = {
         'test': lambda table: table['sample_role'] == 'test',
-        'monitoring': lambda table: (table['period'] == 'monitoring')
-        & (table['forecast_origin_date'] >= calibration_end),
+        'monitoring': lambda table: (
+            (table['period'] == 'monitoring')
+            & (table['forecast_origin_date'] >= calibration_end)
+        ),
     }
+<<<<<<< HEAD
     if common_origins is None:
         common_origins = bool((plan.get('e2_benchmark') or {}).get('common_origins'))
+=======
+    evaluations = [str(name) for name in spec.get('evaluations') or ['test']]
+    unknown = [name for name in evaluations if name not in selectors]
+    if unknown:
+        raise ValueError(f'e2_benchmark.evaluations must be among {list(selectors)}.')
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
     baselines = {
         str(name): int(settings['window'])
-        for name, settings in (
-            (plan.get('e2_benchmark') or {}).get('baselines') or {}
-        ).items()
+        for name, settings in (spec.get('baselines') or {}).items()
     }
     target = None
     if baselines:
-        ctx = contexts['constant']
+        ctx = contexts[constant.key]
         loaded = load_kv_features(ctx)
-        target = _TargetStack(
-            loaded.features[ctx.target_feature], tuple(loaded.dates)
-        )
-    result = {}
-    for evaluation, select in selectors.items():
+        target = _TargetStack(loaded.features[ctx.target_feature], tuple(loaded.dates))
+    horizon = max(run.horizon for run in runs)
+    result: dict[str, dict[int, dict[str, dict[str, np.ndarray]]]] = {}
+    for evaluation in evaluations:
+        select = selectors[evaluation]
         chosen = {
-            name: {key: values[select(table)] for key, values in table.items()}
-            for name, table in tables.items()
+            key: {name: values[select(table)] for name, values in table.items()}
+            for key, table in tables.items()
         }
+<<<<<<< HEAD
         common = None
         for table in chosen.values():
             keys = row_keys(table)
@@ -858,6 +1039,45 @@ def _common_origins(
         name: {key: values[keep] for key, values in table.items()}
         for name, table in aligned.items()
     }
+=======
+        result[evaluation] = {}
+        for lead in range(1, horizon + 1):
+            present = {
+                run.key: _rows_where(chosen[run.key], chosen[run.key]['lead'] == lead)
+                for run in runs
+                if run.horizon >= lead
+            }
+            aligned = _align(present)
+            if baselines and constant.key in aligned:
+                aligned = _with_baselines(aligned, constant.key, target, baselines)
+            if not aligned or next(iter(aligned.values()))['lead'].size == 0:
+                LOGGER.warning('E2 %s lead %d has no common rows.', evaluation, lead)
+            result[evaluation][lead] = aligned
+    return result
+
+
+def _rows_where(
+    table: dict[str, np.ndarray], keep: np.ndarray
+) -> dict[str, np.ndarray]:
+    return {name: values[keep] for name, values in table.items()}
+
+
+def _align(
+    tables: dict[str, dict[str, np.ndarray]],
+) -> dict[str, dict[str, np.ndarray]]:
+    """Rows common to every table, in the same order."""
+    common = None
+    for table in tables.values():
+        keys = row_keys(table)
+        common = keys if common is None else np.intersect1d(common, keys)
+    aligned = {}
+    for name, table in tables.items():
+        keys = row_keys(table)
+        order = np.argsort(keys)
+        position = order[np.searchsorted(keys[order], common)]
+        aligned[name] = _rows_where(table, position)
+    return aligned
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 
 def baseline_forecasts(
@@ -887,7 +1107,7 @@ def baseline_forecasts(
     stack = target.features
     dates = np.asarray(target.dates, dtype='datetime64[D]')
     position = {value: index for index, value in enumerate(target.dates)}
-    origin = np.asarray([position[value] for value in origin_date])
+    origin = np.asarray([position[value] for value in origin_date], dtype=np.int64)
     rows, cols = np.divmod(series_id.astype(np.int64), stack.shape[2])
     steps = origin[:, None] - np.arange(window - 1, -1, -1)[None, :]
     inside = steps >= 0
@@ -902,9 +1122,7 @@ def baseline_forecasts(
             forecast[count < 1] = np.nan
             return forecast
         days = (dates[steps] - dates[origin][:, None]).astype(np.float64)
-        ahead = (
-            target_date.astype('datetime64[D]') - dates[origin]
-        ).astype(np.float64)
+        ahead = (target_date.astype('datetime64[D]') - dates[origin]).astype(np.float64)
         t = np.where(valid, days, 0.0)
         v = np.where(valid, values, 0.0)
         mean_t = t.sum(axis=1) / count
@@ -918,11 +1136,12 @@ def baseline_forecasts(
 
 def _with_baselines(
     aligned: dict[str, dict[str, np.ndarray]],
+    reference_key: str,
     target: Any,
     baselines: dict[str, int],
 ) -> dict[str, dict[str, np.ndarray]]:
-    """Add baseline 'models' and keep rows where every baseline is defined."""
-    reference = aligned['constant']
+    """Add baseline 'runs' and keep rows where every baseline is defined."""
+    reference = aligned[reference_key]
     forecasts = {
         name: baseline_forecasts(
             target,
@@ -942,22 +1161,129 @@ def _with_baselines(
             int(np.count_nonzero(~keep)),
             keep.size,
         )
-    result = {
-        name: {key: values[keep] for key, values in table.items()}
-        for name, table in aligned.items()
-    }
+    result = {name: _rows_where(table, keep) for name, table in aligned.items()}
     for name, values in forecasts.items():
-        table = {key: values_[keep] for key, values_ in reference.items()}
+        table = _rows_where(reference, keep)
         table['predicted_value'] = values[keep]
         table['residual'] = table['observed_value'] - table['predicted_value']
         result[name] = table
     return result
 
 
+def _population(table: dict[str, np.ndarray]) -> dict[str, Any]:
+    """Size of the evaluation population and the actual forecast duration."""
+    if table['lead'].size == 0:
+        return {
+            'origin_count': 0,
+            'target_date_count': 0,
+            'pixel_count': 0,
+            'duration_days_mean': None,
+            'duration_days_min': None,
+            'duration_days_max': None,
+        }
+    days = (
+        table['target_date'].astype('datetime64[D]')
+        - table['forecast_origin_date'].astype('datetime64[D]')
+    ).astype(np.float64)
+    return {
+        'origin_count': int(np.unique(table['forecast_origin_date']).size),
+        'target_date_count': int(np.unique(table['target_date']).size),
+        'pixel_count': int(np.unique(table['series_id']).size),
+        'duration_days_mean': float(days.mean()),
+        'duration_days_min': float(days.min()),
+        'duration_days_max': float(days.max()),
+    }
+
+
+def e2_metrics(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """MAE, RMSE, bias and FSS = 1 - MAE/MAE_persistence per run and lead."""
+    runs = {run.key: run for run in e2_runs(plan)}
+    longest = max(e2_horizons(plan))
+    constant = next(iter(runs))
+    rows = []
+    for evaluation, leads in evaluation_sets(plan).items():
+        for lead, tables in leads.items():
+            if constant not in tables:
+                continue
+            reference = tables[constant]
+            persistence = error_metrics(
+                reference['observed_value'], reference['predicted_value']
+            )['mae']
+            population = _population(reference)
+            for key, table in tables.items():
+                run = runs.get(key)
+                if run is None:  # statistical baseline
+                    model, horizon, run_id, comparison = key, None, key, 'lead_curve'
+                else:
+                    model, horizon, run_id = run.model, run.horizon, run.run_id
+                    comparison = (
+                        'lead_curve'
+                        if run.model == 'constant' or run.horizon == longest
+                        else 'horizon_specific'
+                    )
+                    if comparison == 'horizon_specific' and lead != run.horizon:
+                        continue
+                metrics = error_metrics(
+                    table['observed_value'], table['predicted_value']
+                )
+                rows.append(
+                    {
+                        'evaluation': evaluation,
+                        'comparison': comparison,
+                        'run_id': run_id,
+                        'model': model,
+                        'trained_horizon': horizon,
+                        'lead': lead,
+                        'mae': metrics['mae'],
+                        'rmse': metrics['rmse'],
+                        'bias': metrics['mean_signed_error'],
+                        'fss': None
+                        if not persistence or metrics['mae'] is None
+                        else 1.0 - metrics['mae'] / persistence,
+                        'valid_count': metrics['valid_count'],
+                        **population,
+                    }
+                )
+    return rows
+
+
+def _e2_results_table(
+    plan: dict[str, Any], rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The manuscript table: MAE and FSS by model at the E2 horizons."""
+    table = []
+    evaluations = dict.fromkeys(row['evaluation'] for row in rows)
+    for evaluation in evaluations:
+        for lead in e2_horizons(plan):
+            own = [
+                r for r in rows if r['evaluation'] == evaluation and r['lead'] == lead
+            ]
+            if not own:
+                continue
+            entry: dict[str, Any] = {
+                'evaluation': evaluation,
+                'lead': lead,
+                'duration_days_mean': own[0]['duration_days_mean'],
+                'valid_count': own[0]['valid_count'],
+            }
+            for row in own:
+                name = (
+                    row['model']
+                    if row['comparison'] == 'lead_curve'
+                    else (f'{row["model"]}_h{lead:02d}')
+                )
+                entry[f'{name}_mae'] = row['mae']
+                if row['model'] != 'constant':
+                    entry[f'{name}_fss'] = row['fss']
+            table.append(entry)
+    return table
+
+
 # --- E3: forecasting uncertainty ---------------------------------------------------
 
 
 def run_e3(plan: dict[str, Any]) -> list[dict[str, Any]]:
+<<<<<<< HEAD
     """Split-conformal prediction intervals per model, lead and regime.
 
     ``e3_uncertainty``:
@@ -1034,6 +1360,82 @@ def run_e3(plan: dict[str, Any]) -> list[dict[str, Any]]:
                             'origin_dates': int(
                                 np.unique(table['forecast_origin_date'][chosen]).size
                             ),
+=======
+    """Intervals from validation residual quantiles, scored on the E2 rows.
+
+    For each E2 run and lead, ``[y_hat + Q_a/2(e), y_hat + Q_1-a/2(e)]`` with
+    residual quantiles of the held-out validation split (never the test
+    residuals), evaluated on the E2 evaluation population: PICP, MPIW,
+    coverage deviation, Winkler interval score, bias and the temporal
+    variability of the residual (standard deviation over target dates of the
+    spatial mean residual).
+    """
+    spec = plan['e3_uncertainty']
+    levels = [float(level) for level in spec['interval_levels']]
+    primary = float(spec.get('primary_level', 0.9 if 0.9 in levels else levels[-1]))
+    longest = max(e2_horizons(plan))
+    output = output_dir(plan) / 'e3_uncertainty'
+    sets = evaluation_sets(plan)
+    rows, offsets = [], {}
+    for run in e2_runs(plan):
+        ctx = MapContext.from_config(run_config(plan, run))
+        reference = read_table(ctx.model_dir / 'reference_forecasts')
+        calibration = reference['sample_role'] == 'validation'
+        comparison = (
+            'lead_curve'
+            if run.model == 'constant' or run.horizon == longest
+            else 'horizon_specific'
+        )
+        for lead in range(1, run.horizon + 1):
+            selected = calibration & (reference['lead'] == lead)
+            residual = (
+                reference['observed_value'][selected]
+                - reference['predicted_value'][selected]
+            )
+            residual = residual[np.isfinite(residual)]
+            for level in levels:
+                alpha = 1.0 - level
+                low, high = (
+                    np.quantile(residual, [alpha / 2, 1 - alpha / 2])
+                    if residual.size
+                    else (np.nan, np.nan)
+                )
+                offsets[f'{run.key}|lead{lead}|{level}'] = {
+                    'lower': float(low),
+                    'upper': float(high),
+                    'calibration_residuals': int(residual.size),
+                }
+                for evaluation, leads in sets.items():
+                    table = leads.get(lead, {}).get(run.key)
+                    if table is None:
+                        continue
+                    observed = table['observed_value']
+                    predicted = table['predicted_value']
+                    lower, upper = predicted + low, predicted + high
+                    scores = interval_metrics(observed, lower, upper)
+                    errors = error_metrics(observed, predicted)
+                    rows.append(
+                        {
+                            'evaluation': evaluation,
+                            'comparison': comparison,
+                            'run_id': run.run_id,
+                            'model': run.model,
+                            'trained_horizon': run.horizon,
+                            'lead': lead,
+                            'nominal_level': level,
+                            'picp': scores['interval_coverage'],
+                            'mpiw': scores['interval_width'],
+                            'coverage_deviation': None
+                            if scores['interval_coverage'] is None
+                            else scores['interval_coverage'] - level,
+                            'interval_score': _interval_score(
+                                observed, lower, upper, alpha
+                            ),
+                            'bias': errors['mean_signed_error'],
+                            'residual_temporal_sd': _temporal_sd(table),
+                            'calibration_residuals': int(residual.size),
+                            'valid_count': errors['valid_count'],
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
                         }
                     )
 
@@ -1077,6 +1479,7 @@ def run_e3(plan: dict[str, Any]) -> list[dict[str, Any]]:
                             }
                         )
     _write_csv(output / 'intervals.csv', rows)
+<<<<<<< HEAD
     _write_csv(output / 'interval_offsets.csv', offset_rows)
     if spec.get('anomaly'):
         anomalous_fraction(
@@ -1430,6 +1833,58 @@ def _interval_bounds(
         own = region == int(label[1:])
         low[own], high[own] = offsets[(model_name, lead, label, level)]
     return predicted + low, predicted + high
+=======
+    write_json(output / 'residual_quantiles.json', offsets)
+    _write_csv(
+        output / 'results_table.csv',
+        _e3_results_table(plan, rows, primary),
+    )
+    _plot_e3(output, rows, levels, primary)
+    return rows
+
+
+def _temporal_sd(table: dict[str, np.ndarray]) -> float | None:
+    """SD over target dates of the spatial mean residual (target units)."""
+    residual = table['observed_value'] - table['predicted_value']
+    finite = np.isfinite(residual)
+    dates = np.unique(table['target_date'][finite])
+    if dates.size < 2:
+        return None
+    means = [
+        float(np.mean(residual[finite & (table['target_date'] == date)]))
+        for date in dates
+    ]
+    return float(np.std(means, ddof=1))
+
+
+def _e3_results_table(
+    plan: dict[str, Any], rows: list[dict[str, Any]], level: float
+) -> list[dict[str, Any]]:
+    table = []
+    for evaluation in dict.fromkeys(row['evaluation'] for row in rows):
+        for lead in e2_horizons(plan):
+            own = [
+                r
+                for r in rows
+                if r['evaluation'] == evaluation
+                and r['lead'] == lead
+                and r['nominal_level'] == level
+                and r['comparison'] == 'lead_curve'
+            ]
+            if not own:
+                continue
+            entry: dict[str, Any] = {
+                'evaluation': evaluation,
+                'lead': lead,
+                'nominal_level': level,
+            }
+            for row in own:
+                entry[f'{row["model"]}_picp'] = row['picp']
+            for row in own:
+                entry[f'{row["model"]}_mpiw'] = row['mpiw']
+            table.append(entry)
+    return table
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 
 
 def _interval_score(
@@ -1448,6 +1903,7 @@ def _interval_score(
     return float(np.mean(score))
 
 
+<<<<<<< HEAD
 # --- E4: added value of machine learning ------------------------------------------
 
 
@@ -1521,10 +1977,522 @@ def run_e4(plan: dict[str, Any]) -> list[dict[str, Any]]:
             leads,
             limits,
             evaluation,
+=======
+# --- E4: early-warning benchmark ---------------------------------------------------
+
+
+E4_DIRECTIONS = ('negative', 'positive', 'both')
+
+
+def e4_runs(plan: dict[str, Any]) -> list[Run]:
+    """Frozen models for monitoring: persistence's E2 run (it covers every
+    lead) and each learned model's E2 run at ``e4.model_horizon``."""
+    spec = plan['e4_early_warning']
+    lead = int(spec.get('lead', 3))
+    model_horizon = int(spec.get('model_horizon', lead))
+    if model_horizon < lead:
+        raise ValueError('e4_early_warning.model_horizon must be >= lead.')
+    runs = e2_runs(plan)
+    chosen = [runs[0]]
+    for model in plan['models']:
+        run = Run(model, model_horizon)
+        if run not in runs:
+            raise ValueError(
+                f'E4 needs E2 run {run.run_id}; add {model_horizon} to '
+                'e2_benchmark.horizons.'
+            )
+        chosen.append(run)
+    if chosen[0].horizon < lead:
+        raise ValueError('e2_benchmark.constant_horizon must cover the E4 lead.')
+    return chosen
+
+
+def run_e4(plan: dict[str, Any]) -> dict[str, Any]:
+    """Prepare the early-warning replay; evaluate ALE alerts when present.
+
+    MAP side (no alerting): for each frozen E2 model, the monitoring
+    residuals at ``lead`` are standardised, ``z = (e - mu_h) / sigma_h``, with
+    ``mu_h, sigma_h`` from held-out calibration residuals
+    (``calibration_roles``). A model-specific L1 threshold is the z quantile
+    that ``exceedance`` of those normal residuals pass in the alert
+    direction, so all models start from a comparable false-alert rate. The
+    replay (observed, predicted, interval, z per acquisition) and one ALE
+    configuration per model are written. Everything is fixed before any
+    monitoring residual is read.
+
+    ALE side: with ``ale.run`` the ALE three-level engine is run per model as
+    a separate process (MAP never imports ALE). Its sector severities give
+    first sustained alert, warning lead time, false-alert burden, alert
+    duration and spatial coherence.
+    """
+    spec = plan['e4_early_warning']
+    lead = int(spec.get('lead', 3))
+    roles = [str(role) for role in spec.get('calibration_roles') or ['test']]
+    calibration = spec.get('threshold_calibration') or {}
+    direction = str(calibration.get('direction', 'negative'))
+    if direction not in E4_DIRECTIONS:
+        raise ValueError(f'threshold_calibration.direction must be in {E4_DIRECTIONS}.')
+    exceedance = float(calibration.get('exceedance', 0.05))
+    if not 0.0 < exceedance < 0.5:
+        raise ValueError('threshold_calibration.exceedance must be in (0, 0.5).')
+    site = spec.get('site') or {}
+    failure = site.get('failure_date')
+    output = output_dir(plan) / 'e4_early_warning'
+    output.mkdir(parents=True, exist_ok=True)
+
+    replay_mask = None
+    calibrations, replays, paths = {}, {}, {}
+    for run in e4_runs(plan):
+        ctx = MapContext.from_config(run_config(plan, run))
+        if replay_mask is None and spec.get('replay_mask'):
+            replay_mask = _read_binary_mask(ctx.static_file(spec['replay_mask']))
+        path = ctx.forecast_dir / 'residuals'
+        table = read_table(path)
+        table = _rows_where(table, table['lead'] == lead)
+        residual = table['observed_value'] - table['predicted_value']
+        normal = (
+            (table['period'] == 'calibration')
+            & np.isin(table['sample_role'], roles)
+            & np.isfinite(residual)
+        )
+        if np.count_nonzero(normal) < 2:
+            raise ValueError(
+                f'E4 {run.run_id}: no held-out calibration residuals with roles {roles}.'
+            )
+        mu = float(np.mean(residual[normal]))
+        sigma = float(np.std(residual[normal], ddof=1))
+        z = (residual - mu) / sigma
+        threshold = _z_threshold(z[normal], direction, exceedance)
+        calibrations[run.model] = {
+            'run_id': run.run_id,
+            'experiment': ctx.experiment_name,
+            'residual_table': str(path.with_suffix('.npz')),
+            'lead': lead,
+            'calibration_roles': roles,
+            'calibration_records': int(np.count_nonzero(normal)),
+            'calibration_dates': int(np.unique(table['target_date'][normal]).size),
+            'mu': mu,
+            'sigma': sigma,
+            'direction': direction,
+            'exceedance': exceedance,
+            'zscore_threshold': threshold,
+        }
+        monitoring = _monitoring_rows(ctx, table)
+        scores = _rows_where(table, monitoring)
+        scores['zscore'] = z[monitoring]
+        np.savez_compressed(output / f'scores_{run.model}.npz', **scores)
+        replays[run.model] = _replay(
+            _rows_where(table, monitoring | normal),
+            z[monitoring | normal],
+            threshold,
+            direction,
+            replay_mask,
+            ctx.dataset['temporal_windows']['calibration']['end_date'],
+        )
+        _write_csv(output / f'replay_{run.model}.csv', replays[run.model])
+        paths[run.model] = ctx
+    write_json(
+        output / 'calibration.json',
+        {
+            'lead': lead,
+            'site': site,
+            'zscore_definition': 'z = (e - mu_h) / sigma_h, e = observed - predicted',
+            'threshold_definition': (
+                f'per-model L1 |z| threshold exceeded by {exceedance:g} of held-out '
+                f'normal calibration residuals in the {direction} direction'
+            ),
+            'models': calibrations,
+        },
+    )
+
+    ale = spec.get('ale') or {}
+    alerts = {}
+    for model, entry in calibrations.items():
+        model_dir = output / 'ale' / model
+        config_path = _write_ale_config(plan, ale, entry, paths[model], model_dir)
+        out = model_dir / 'run'
+        if config_path is not None and ale.get('run') and not _ale_done(out):
+            _run_ale(plan, ale, config_path, out, model)
+        if _ale_done(out):
+            alerts[model] = _read_sector_severity(
+                out / 'three_level' / 'sectors.csv', ale.get('sector')
+            )
+    rows = []
+    for model, series in alerts.items():
+        windows = paths[model].dataset['temporal_windows']['monitoring']
+        rows.append(
+            {
+                'site': site.get('site_id', plan['name']),
+                'model': model,
+                'run_id': calibrations[model]['run_id'],
+                'zscore_threshold': calibrations[model]['zscore_threshold'],
+                **alert_metrics(
+                    series,
+                    window=(str(windows['start_date']), str(windows['end_date'])),
+                    failure_date=failure,
+                    level=int((spec.get('alert') or {}).get('level', 2)),
+                    sustained=int((spec.get('alert') or {}).get('sustained', 2)),
+                    warning_window_days=(spec.get('alert') or {}).get(
+                        'warning_window_days'
+                    ),
+                ),
+                'residual_temporal_stability_mm': _replay_stability(
+                    replays[model], failure
+                ),
+            }
+        )
+    if rows:
+        _write_csv(output / 'evaluation.csv', rows)
+    elif calibrations:
+        LOGGER.warning(
+            'E4: no ALE outputs yet. Run ALE with the configurations in %s '
+            '(or set e4_early_warning.ale.run: true) and rerun stage e4.',
+            output / 'ale',
+        )
+    _plot_e4_replay(output, replays, alerts, calibrations, failure)
+    return {'calibration': calibrations, 'evaluation': rows}
+
+
+def _z_threshold(z: np.ndarray, direction: str, exceedance: float) -> float:
+    """|z| magnitude passed by ``exceedance`` of normal z in ``direction``."""
+    if direction == 'negative':
+        return float(-np.quantile(z, exceedance))
+    if direction == 'positive':
+        return float(np.quantile(z, 1.0 - exceedance))
+    return float(np.quantile(np.abs(z), 1.0 - exceedance))
+
+
+def _exceeds(z: np.ndarray, threshold: float, direction: str) -> np.ndarray:
+    if direction == 'negative':
+        return z <= -threshold
+    if direction == 'positive':
+        return z >= threshold
+    return np.abs(z) >= threshold
+
+
+def _monitoring_rows(ctx: MapContext, table: dict[str, np.ndarray]) -> np.ndarray:
+    """Forecasts issued at or after the calibration end, targets in monitoring."""
+    end = str(ctx.dataset['temporal_windows']['calibration']['end_date'])
+    return (table['period'] == 'monitoring') & (table['forecast_origin_date'] >= end)
+
+
+def _read_binary_mask(path: Path) -> np.ndarray:
+    import rasterio
+
+    with rasterio.open(path) as source:
+        return source.read(1, masked=True).filled(0) == 1
+
+
+def _replay(
+    table: dict[str, np.ndarray],
+    z: np.ndarray,
+    threshold: float,
+    direction: str,
+    mask: np.ndarray | None,
+    calibration_end: str,
+) -> list[dict[str, Any]]:
+    """Spatial medians per target date: observed, predicted, interval, z."""
+    keep = np.isfinite(table['observed_value'])
+    if mask is not None:
+        keep &= mask[table['row'], table['col']]
+    rows = []
+    for date in np.unique(table['target_date'][keep]):
+        at = keep & (table['target_date'] == date)
+        values = {
+            name: float(np.median(table[name][at]))
+            for name in (
+                'observed_value',
+                'predicted_value',
+                'prediction_lower',
+                'prediction_upper',
+            )
+        }
+        rows.append(
+            {
+                'target_date': str(date),
+                'phase': 'monitoring'
+                if str(table['forecast_origin_date'][at][0]) >= calibration_end
+                else 'calibration',
+                'pixels': int(np.count_nonzero(at)),
+                **{f'median_{name}': value for name, value in values.items()},
+                'median_residual': float(
+                    np.median(
+                        table['observed_value'][at] - table['predicted_value'][at]
+                    )
+                ),
+                'median_zscore': float(np.median(z[at])),
+                'fraction_exceeding': float(
+                    np.mean(_exceeds(z[at], threshold, direction))
+                ),
+            }
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
         )
     return rows
 
 
+<<<<<<< HEAD
+=======
+def _replay_stability(rows: list[dict[str, Any]], failure: str | None) -> float | None:
+    """SD of the spatial median monitoring residual, before any failure (mm)."""
+    values = [
+        row['median_residual']
+        for row in rows
+        if row['phase'] == 'monitoring'
+        and (failure is None or row['target_date'] < str(failure))
+    ]
+    return float(np.std(values, ddof=1)) if len(values) > 1 else None
+
+
+def _write_ale_config(
+    plan: dict[str, Any],
+    ale: dict[str, Any],
+    entry: dict[str, Any],
+    ctx: MapContext,
+    directory: Path,
+) -> Path | None:
+    """``ale.yaml`` (layered on ALE's own) and a merged ``three_level.yaml``.
+
+    The engine is ALE's three-level engine unchanged except for the
+    plan's ``ale.overrides`` (the same for every model) and this model's L1
+    threshold and direction.
+    """
+    base = ale.get('base_config')
+    if not base:
+        LOGGER.warning(
+            'E4: e4_early_warning.ale.base_config is not set; no ALE config.'
+        )
+        return None
+    base_path = _plan_path(plan, base)
+    engine_path = _plan_path(
+        plan, ale.get('three_level_config') or base_path.parent / 'three_level.yaml'
+    )
+    if not base_path.is_file() or not engine_path.is_file():
+        LOGGER.warning(
+            'E4: ALE configuration %s or %s not found (ALE lives on the ale-dev '
+            'branch); no ALE config written.',
+            base_path,
+            engine_path,
+        )
+        return None
+    engine = yaml.safe_load(engine_path.read_text(encoding='utf-8'))
+    engine = apply_params(engine, ale.get('overrides') or {})
+    engine = apply_params(
+        engine,
+        {
+            'level1.zscore_threshold': round(entry['zscore_threshold'], 6),
+            'level1.direction': entry['direction'],
+        },
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'three_level.yaml').write_text(
+        "# Generated by MAP E4: ALE engine B with this model's calibrated L1 threshold.\n"
+        + yaml.safe_dump(engine, sort_keys=False),
+        encoding='utf-8',
+    )
+    site = plan['e4_early_warning'].get('site') or {}
+    config = {
+        'base': str(base_path),
+        'engines': {
+            'selected': 'three_level',
+            'three_level': str(directory / 'three_level.yaml'),
+        },
+        'input': {
+            'residuals': entry['residual_table'],
+            'lead': entry['lead'],
+            'model_id': ctx.model_name,
+            'mask_file': str(ctx.static_file(ctx.dataset['mask_file'])),
+        },
+        'site': {'site_id': site.get('site_id', plan['name'])},
+        'outputs': {'plots': False, 'animations': False},
+    }
+    path = directory / 'ale.yaml'
+    path.write_text(
+        '# Generated by MAP E4 for one frozen model.\n'
+        + yaml.safe_dump(config, sort_keys=False),
+        encoding='utf-8',
+    )
+    return path
+
+
+def _plan_path(plan: dict[str, Any], value: Any) -> Path:
+    path = Path(str(value)).expanduser()
+    return path if path.is_absolute() else (Path(plan['_plan_dir']) / path).resolve()
+
+
+def _ale_done(out: Path) -> bool:
+    return (out / 'three_level' / 'sectors.csv').is_file()
+
+
+def _run_ale(
+    plan: dict[str, Any], ale: dict[str, Any], config: Path, out: Path, model: str
+) -> None:
+    """``python -m ale_3levels run --engine B`` in a separate process."""
+    import os
+    import subprocess
+    import sys
+
+    package = _plan_path(plan, ale.get('package_dir', '../../ale'))
+    env = dict(os.environ)
+    env['PYTHONPATH'] = os.pathsep.join(
+        [str(package), *filter(None, [env.get('PYTHONPATH')])]
+    )
+    command = [
+        sys.executable,
+        '-m',
+        'ale_3levels',
+        'run',
+        '--engine',
+        'B',
+        '--config',
+        str(config),
+        '--out',
+        str(out),
+    ]
+    LOGGER.info('E4 %s: %s', model, ' '.join(command))
+    subprocess.run(command, check=True, env=env)
+
+
+def _read_sector_severity(path: Path, sector: str | None) -> dict[str, np.ndarray]:
+    """Per-acquisition severity (-1 no data, 0..3) of one ALE sector."""
+    with path.open(encoding='utf-8') as stream:
+        records = list(csv.DictReader(stream))
+    sectors = list(dict.fromkeys(record['sector_id'] for record in records))
+    chosen = sector or ('tsf' if 'tsf' in sectors else sectors[0])
+    own = [record for record in records if record['sector_id'] == chosen]
+    severity = np.array([int(r['severity']) for r in own])
+
+    def count(record: dict[str, str], prefix: str, level: int) -> int:
+        return sum(int(record.get(f'{prefix}{k}', 0) or 0) for k in range(level, 4))
+
+    return {
+        'dates': np.array([r['date'] for r in own]),
+        'severity': severity,
+        # Pixels at severity >= L and those of them in coherent areas, L = 1..3.
+        **{
+            f'pixels_ge_{level}': np.array(
+                [count(r, 'pixels_severity_', level) for r in own]
+            )
+            for level in (1, 2, 3)
+        },
+        **{
+            f'coherent_ge_{level}': np.array(
+                [int(r.get(f'coherent_pixels_ge_{level}', 0) or 0) for r in own]
+            )
+            for level in (1, 2, 3)
+        },
+    }
+
+
+def alert_metrics(
+    series: dict[str, np.ndarray],
+    *,
+    window: tuple[str, str],
+    failure_date: str | None,
+    level: int = 2,
+    sustained: int = 2,
+    warning_window_days: float | None = None,
+) -> dict[str, Any]:
+    """Alert episodes in ``[window]`` (end inclusive, as MAP's monitoring
+    window), truncated before the failure date.
+
+    An episode is a run of consecutive acquisitions at severity >= ``level``.
+    It is sustained when it lasts ``sustained`` acquisitions; it is confirmed
+    (and counted) on that acquisition, which is when a decision could be
+    made. With a failure, sustained episodes confirmed within
+    ``warning_window_days`` before it (any time before it when unset) are
+    warnings; the others are false alerts. Without a failure every sustained
+    episode is a false alert.
+
+    WLT = failure date - confirmation date of the first warning; no warning is
+    a missed detection. False-alert burden is false episodes per year of the
+    window outside the warning window.
+    """
+    dates = series['dates'].astype('datetime64[D]')
+    start, end = np.datetime64(window[0]), np.datetime64(window[1])
+    failure = None if failure_date is None else np.datetime64(str(failure_date))
+    # Exclusive stop: the day after the window end, or the failure date.
+    stop = end + np.timedelta64(1, 'D')
+    if failure is not None:
+        stop = min(stop, failure)
+    inside = (dates >= start) & (dates < stop)
+    dates = dates[inside]
+    alerted = series['severity'][inside] >= level
+    episodes = []
+    index = 0
+    while index < alerted.size:
+        if not alerted[index]:
+            index += 1
+            continue
+        first = index
+        while index < alerted.size and alerted[index]:
+            index += 1
+        episodes.append((first, index - 1))
+    spacing = float(np.median(np.diff(dates).astype(float))) if dates.size > 1 else 0.0
+    sustained_episodes = [
+        (first, last) for first, last in episodes if last - first + 1 >= sustained
+    ]
+    confirmed = [dates[first + sustained - 1] for first, _ in sustained_episodes]
+    if failure is not None:
+        earliest = (
+            None
+            if warning_window_days is None
+            else failure - np.timedelta64(int(warning_window_days), 'D')
+        )
+        warning = [day for day in confirmed if earliest is None or day >= earliest]
+        false_count = len(confirmed) - len(warning)
+        clean_end = stop if earliest is None else max(start, earliest)
+    else:
+        warning, false_count, clean_end = [], len(confirmed), stop
+    years = max(float((clean_end - start).astype(float)) / 365.25, 1e-9)
+    durations = [
+        float((dates[last] - dates[first]).astype(float)) + spacing
+        for first, last in sustained_episodes
+    ]
+    pixels = series[f'pixels_ge_{level}'][inside]
+    coherent = series[f'coherent_ge_{level}'][inside]
+    on = alerted & (pixels > 0)
+    return {
+        'alert_level': level,
+        'sustained_acquisitions': sustained,
+        'acquisitions': int(dates.size),
+        'first_alert': None if not episodes else str(dates[episodes[0][0]]),
+        'first_sustained_alert': None if not confirmed else str(confirmed[0]),
+        'first_warning': None if not warning else str(warning[0]),
+        'warning_lead_time_days': None
+        if failure is None or not warning
+        else float((failure - warning[0]).astype(float)),
+        'detection': 'not_applicable'
+        if failure is None
+        else ('detected' if warning else 'missed'),
+        'sustained_episodes': len(sustained_episodes),
+        'false_alert_episodes': false_count,
+        'false_alert_burden_per_year': false_count / years,
+        'alert_duration_days_mean': float(np.mean(durations)) if durations else None,
+        'alert_days_total': float(np.sum(durations)) if durations else 0.0,
+        'spatial_coherence': float(np.mean(coherent[on] / pixels[on]))
+        if np.any(on)
+        else None,
+    }
+
+
+def summarise_e4(plans: list[dict[str, Any]], directory: Path) -> list[dict[str, Any]]:
+    """Fig. 8: warning lead time and false-alert burden across sites."""
+    rows = []
+    for plan in plans:
+        path = output_dir(plan) / 'e4_early_warning' / 'evaluation.csv'
+        if not path.is_file():
+            LOGGER.warning('E4 summary: %s has no evaluation.csv', plan['name'])
+            continue
+        with path.open(encoding='utf-8') as stream:
+            rows.extend(csv.DictReader(stream))
+    directory.mkdir(parents=True, exist_ok=True)
+    _write_csv(directory / 'e4_summary.csv', rows)
+    if rows:
+        _plot_e4_summary(directory, rows)
+    return rows
+
+
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 # --- entry point, outputs ------------------------------------------------------------
 
 
@@ -1541,8 +2509,9 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     if not rows:
         path.write_text('', encoding='utf-8')
         return
+    fields = list(dict.fromkeys(name for row in rows for name in row))
     with path.open('w', encoding='utf-8', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -1635,7 +2604,9 @@ def _plot_e1(
                 color=axis.lines[-1].get_color(),
             )
         axis.axhline(0.0, color='grey', linestyle='--')
-        axis.set_title(f'{model}, look_back={best["look_back"]}: solid validation, dotted train')
+        axis.set_title(
+            f'{model}, look_back={best["look_back"]}: solid validation, dotted train'
+        )
         axis.set_xticks(range(len(levels)), [str(value) for value in levels])
         axis.set_xlabel(complexity)
         axis.set_ylabel('MAE gain (mean over leads)')
@@ -1646,46 +2617,109 @@ def _plot_e1(
     plt.close(figure)
 
 
-def _plot_e2(output: Path, rows: list[dict[str, Any]]) -> None:
-    """MAE by lead per model for each evaluation set (RQ1, RQ3)."""
+def _lead_axes(
+    output: Path,
+    rows: list[dict[str, Any]],
+    panels: list[tuple[str, str]],
+    filename: str,
+    reference: dict[str, float] | None = None,
+) -> None:
+    """One figure per evaluation: ``panels`` of metric vs lead. Lead-curve
+    runs are lines; horizon-specific runs are open markers at their lead."""
     plt = _pyplot()
-    evaluations = list(dict.fromkeys(row['evaluation'] for row in rows))
-    figure, axes = plt.subplots(
-        1, len(evaluations), figsize=(5 * len(evaluations), 4), squeeze=False
-    )
-    for axis, evaluation in zip(axes[0], evaluations):
+    for evaluation in dict.fromkeys(row['evaluation'] for row in rows):
         own = [row for row in rows if row['evaluation'] == evaluation]
-        for model in dict.fromkeys(row['model'] for row in own):
-            line = [row for row in own if row['model'] == model and row['mae'] is not None]
-            axis.plot(
-                [row['lead'] for row in line],
-                [row['mae'] for row in line],
-                marker='o',
-                label=model,
-            )
-        axis.set_title(evaluation)
-        axis.set_xlabel('lead (acquisitions)')
-        axis.set_ylabel('MAE')
-        axis.legend()
-    figure.tight_layout()
-    figure.savefig(output / 'error_by_lead.png', dpi=150)
-    plt.close(figure)
+        figure, axes = plt.subplots(
+            1, len(panels), figsize=(5.5 * len(panels), 4), squeeze=False
+        )
+        for axis, (metric, label) in zip(axes[0], panels):
+            colours = {}
+            for model in dict.fromkeys(r['model'] for r in own):
+                line = sorted(
+                    (
+                        r
+                        for r in own
+                        if r['model'] == model
+                        and r['comparison'] == 'lead_curve'
+                        and r[metric] is not None
+                    ),
+                    key=lambda r: r['lead'],
+                )
+                if not line or (metric == 'fss' and model == 'constant'):
+                    continue
+                handle = axis.plot(
+                    [r['lead'] for r in line],
+                    [r[metric] for r in line],
+                    marker='o',
+                    markersize=3,
+                    label=model,
+                )[0]
+                colours[model] = handle.get_color()
+            specific = [
+                r
+                for r in own
+                if r['comparison'] == 'horizon_specific' and r[metric] is not None
+            ]
+            for model in dict.fromkeys(r['model'] for r in specific):
+                points = [r for r in specific if r['model'] == model]
+                axis.scatter(
+                    [r['lead'] for r in points],
+                    [r[metric] for r in points],
+                    facecolors='none',
+                    edgecolors=colours.get(model, 'black'),
+                    s=60,
+                    label=f'{model}, trained at that horizon',
+                )
+            if reference and metric in reference:
+                axis.axhline(reference[metric], color='grey', linestyle='--')
+            axis.set_xlabel('forecast lead (acquisitions)')
+            axis.set_ylabel(label)
+            axis.legend(fontsize=7)
+        figure.suptitle(evaluation)
+        figure.tight_layout()
+        figure.savefig(output / f'{filename}_{evaluation}.png', dpi=150)
+        plt.close(figure)
 
 
-def _plot_e3(output: Path, rows: list[dict[str, Any]], levels: list[float]) -> None:
-    """Reliability: empirical coverage against nominal level, per model (RQ6)."""
+def _plot_e2(output: Path, rows: list[dict[str, Any]]) -> None:
+    """Fig. 5: MAE and FSS vs forecast lead (RQ1, RQ3)."""
+    _lead_axes(
+        output,
+        rows,
+        [('mae', 'MAE (mm)'), ('fss', 'FSS = 1 - MAE / MAE persistence')],
+        'mae_fss_by_lead',
+        {'fss': 0.0},
+    )
+
+
+def _plot_e3(
+    output: Path, rows: list[dict[str, Any]], levels: list[float], primary: float
+) -> None:
+    """Fig. 6: coverage and width vs lead at the primary level; reliability."""
+    at_level = [row for row in rows if row['nominal_level'] == primary]
+    _lead_axes(
+        output,
+        at_level,
+        [('picp', f'PICP ({primary:.0%} interval)'), ('mpiw', 'MPIW (mm)')],
+        'picp_mpiw_by_lead',
+        {'picp': primary},
+    )
     plt = _pyplot()
     evaluations = list(dict.fromkeys(row['evaluation'] for row in rows))
     figure, axes = plt.subplots(
         1, len(evaluations), figsize=(5 * len(evaluations), 4.5), squeeze=False
     )
     for axis, evaluation in zip(axes[0], evaluations):
-        own = [row for row in rows if row['evaluation'] == evaluation]
+        own = [
+            row
+            for row in rows
+            if row['evaluation'] == evaluation and row['comparison'] == 'lead_curve'
+        ]
         for model in dict.fromkeys(row['model'] for row in own):
             coverage = [
                 np.nanmean(
                     [
-                        np.nan if row['interval_coverage'] is None else row['interval_coverage']
+                        np.nan if row['picp'] is None else row['picp']
                         for row in own
                         if row['model'] == model and row['nominal_level'] == level
                     ]
@@ -1705,6 +2739,7 @@ def _plot_e3(output: Path, rows: list[dict[str, Any]], levels: list[float]) -> N
     plt.close(figure)
 
 
+<<<<<<< HEAD
 def _plot_e3_width(
     output: Path,
     offset_rows: list[dict[str, Any]],
@@ -2108,4 +3143,100 @@ def _plot_e4(
         figure.colorbar(image, ax=axes, shrink=0.8, label='MAE gain 1 - MAE/MAE_ref')
     figure.suptitle(f'Added value of ML ({evaluation})')
     figure.savefig(path, dpi=150, bbox_inches='tight')
+=======
+def _plot_e4_replay(
+    output: Path,
+    replays: dict[str, list[dict[str, Any]]],
+    alerts: dict[str, dict[str, np.ndarray]],
+    calibrations: dict[str, dict[str, Any]],
+    failure: str | None,
+) -> None:
+    """Fig. 7: sequential forecasts, interval, anomaly scores and ALE alerts."""
+    if not replays:
+        return
+    plt = _pyplot()
+    panels = 3 if alerts else 2
+    figure, axes = plt.subplots(panels, 1, figsize=(10, 3 * panels), sharex=True)
+    observed_done = False
+    for model, rows in replays.items():
+        dates = np.array([row['target_date'] for row in rows], dtype='datetime64[D]')
+        if not observed_done:
+            axes[0].plot(
+                dates,
+                [row['median_observed_value'] for row in rows],
+                color='black',
+                label='observed',
+            )
+            observed_done = True
+        line = axes[0].plot(
+            dates, [row['median_predicted_value'] for row in rows], label=model
+        )[0]
+        axes[0].fill_between(
+            dates,
+            [row['median_prediction_lower'] for row in rows],
+            [row['median_prediction_upper'] for row in rows],
+            color=line.get_color(),
+            alpha=0.15,
+        )
+        axes[1].plot(
+            dates,
+            [row['median_zscore'] for row in rows],
+            color=line.get_color(),
+            label=f'{model} (threshold {calibrations[model]["zscore_threshold"]:.2f})',
+        )
+        if model in alerts:
+            series = alerts[model]
+            axes[2].step(
+                series['dates'].astype('datetime64[D]'),
+                series['severity'],
+                where='post',
+                color=line.get_color(),
+                label=model,
+            )
+    axes[0].set_ylabel('cumulative LOS (mm), spatial median')
+    axes[1].set_ylabel('z-score, spatial median')
+    axes[1].axhline(0.0, color='grey', linewidth=0.5)
+    if alerts:
+        axes[2].set_ylabel('ALE sector severity')
+        axes[2].set_yticks([-1, 0, 1, 2, 3], ['no data', 'none', 'L1', 'L2', 'L3'])
+    for axis in axes:
+        if failure:
+            axis.axvline(np.datetime64(str(failure)), color='red', linestyle='--')
+        axis.legend(fontsize=7)
+    figure.tight_layout()
+    figure.savefig(output / 'sequential_replay.png', dpi=150)
+    plt.close(figure)
+
+
+def _plot_e4_summary(directory: Path, rows: list[dict[str, Any]]) -> None:
+    """Fig. 8: warning lead time and false-alert burden per model and site."""
+    plt = _pyplot()
+    sites = list(dict.fromkeys(row['site'] for row in rows))
+    models = list(dict.fromkeys(row['model'] for row in rows))
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4))
+    width = 0.8 / max(len(sites), 1)
+    for index, site in enumerate(sites):
+        own = {row['model']: row for row in rows if row['site'] == site}
+        x = np.arange(len(models)) + index * width
+        for axis, field in (
+            (axes[0], 'warning_lead_time_days'),
+            (axes[1], 'false_alert_burden_per_year'),
+        ):
+            values = [
+                float(own[m][field])
+                if m in own and own[m][field] not in ('', None)
+                else 0.0
+                for m in models
+            ]
+            axis.bar(x, values, width, label=site)
+    for axis, label in (
+        (axes[0], 'warning lead time (days; 0 = missed or n/a)'),
+        (axes[1], 'false-alert episodes per year'),
+    ):
+        axis.set_xticks(np.arange(len(models)) + width * (len(sites) - 1) / 2, models)
+        axis.set_ylabel(label)
+        axis.legend(fontsize=8)
+    figure.tight_layout()
+    figure.savefig(directory / 'wlt_false_alert_burden.png', dpi=150)
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
     plt.close(figure)

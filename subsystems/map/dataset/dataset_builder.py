@@ -5,6 +5,9 @@ are the configured DAG stacks at acquisition ``t`` (or the ``look_back``
 acquisitions ending at ``t`` for sequence models). DAG ``*_lagK`` stacks hold
 values from ``t - K`` at row ``t``, so every predictor is known at the origin.
 Targets are the configured target stack at acquisitions ``t + 1 .. t + H``.
+Optional ``origin_relative`` predictors are expressed relative to their value
+at the origin, ``x'_i = x_i - x_t``, so the model never sees the absolute
+reference level (for cumulative LOS: ``y'_i = y_i - y_t``).
 """
 
 from __future__ import annotations
@@ -39,17 +42,28 @@ class ForecastSamples:
         """Model targets: change from the last valid value at the origin."""
         return self.targets - self.anchors[:, np.newaxis]
 
+    @property
+    def target_indices(self) -> np.ndarray:
+        """Acquisition index of each target, shaped ``(samples, horizon)``."""
+        return (
+            self.origin_indices[:, np.newaxis]
+            + np.arange(1, self.horizon + 1)[np.newaxis, :]
+        )
+
     def subset(
-        self, include: np.ndarray, target_end: int | None = None
+        self,
+        include: np.ndarray,
+        target_end: int | None = None,
+        target_start: int | None = None,
     ) -> 'ForecastSamples':
-        """Select rows; mask targets at or after ``target_end`` (purging)."""
+        """Select rows; mask targets outside ``[target_start, target_end)``."""
         targets = self.targets[include].copy()
-        if target_end is not None:
-            target_index = (
-                self.origin_indices[include, np.newaxis]
-                + np.arange(1, self.horizon + 1)[np.newaxis, :]
-            )
-            targets[target_index >= target_end] = np.nan
+        if target_end is not None or target_start is not None:
+            target_index = self.target_indices[include]
+            if target_end is not None:
+                targets[target_index >= target_end] = np.nan
+            if target_start is not None:
+                targets[target_index < target_start] = np.nan
         return replace(
             self,
             features=self.features[include],
@@ -84,12 +98,15 @@ def build_forecast_samples(
     horizon: int,
     look_back: int | None = None,
     origin_range: tuple[int, int] | None = None,
+    origin_relative: tuple[str, ...] | list[str] = (),
 ) -> ForecastSamples:
     """Build one sample per valid (origin, pixel) inside ``loaded.mask``.
 
     An origin is valid when every predictor is finite (over the whole
     ``look_back`` window for sequence models) and a target value has been
     observed at or before the origin. Future targets may be missing (NaN).
+    Predictors named in ``origin_relative`` have their origin value subtracted
+    from every step of the window (the origin step becomes zero).
     """
     if horizon < 1:
         raise ValueError('Forecast horizon must be positive.')
@@ -98,6 +115,12 @@ def build_forecast_samples(
     missing = [name for name in feature_names if name not in loaded.features]
     if missing:
         raise KeyError(f'Predictors were not loaded: {", ".join(missing)}')
+    unknown = [name for name in origin_relative if name not in feature_names]
+    if unknown:
+        raise KeyError(
+            'origin_relative_features must be among the predictors: '
+            + ', '.join(unknown)
+        )
     rows, columns = np.nonzero(loaded.mask)
     target = loaded.features[target_feature][:, rows, columns]
     predictors = np.stack(
@@ -139,6 +162,13 @@ def build_forecast_samples(
     else:
         steps = origin[:, None] - np.arange(window - 1, -1, -1)[None, :]
         features = predictors[steps, pixel[:, None]]
+    relative = [feature_names.index(name) for name in origin_relative]
+    if relative:
+        features = np.array(features, dtype=np.float64)
+        if look_back is None:
+            features[:, relative] = 0.0
+        else:
+            features[:, :, relative] -= features[:, -1:, relative]
 
     leads = np.arange(1, horizon + 1)
     target_index = origin[:, None] + leads[None, :]
@@ -177,12 +207,25 @@ def split_temporal(
     train_ratio: float,
     validation_ratio: float,
     test_ratio: float,
+    assignment: str = 'origin',
 ) -> SampleSplits:
-    """Chronological split of origins in ``[start, end)``.
+    """Chronological split of the acquisitions in ``[start, end)`` into blocks.
 
-    Targets are purged at each subset's end, so no training target is observed
-    during validation or test and no target falls outside the window.
+    ``assignment`` decides which rows a block holds:
+
+    - ``origin``: rows whose forecast origin is in the block. Targets are
+      purged at the block end, so a short block has few rows at long leads.
+    - ``target``: a row and lead belong to the block that contains the target
+      acquisition ``t + lead``; the origin may lie in an earlier block. Every
+      lead then has one target per block acquisition, so long horizons can be
+      scored on short validation and test blocks.
+
+    Either way no training target is observed during validation or test, no
+    target falls outside the window, and every predictor is known at the
+    origin.
     """
+    if assignment not in ('origin', 'target'):
+        raise ValueError('split.temporal_assignment must be origin or target.')
     _ratios(train_ratio, validation_ratio, test_ratio)
     if not 0 <= start < end <= len(samples.dates):
         raise ValueError('Temporal window indices are outside the dataset range.')
@@ -192,16 +235,28 @@ def split_temporal(
     if train_end <= start or validation_end <= train_end or validation_end >= end:
         raise ValueError('Temporal split needs at least one acquisition per subset.')
     origin = samples.origin_indices
-    return SampleSplits(
-        *(
-            _non_empty(samples.subset((origin >= a) & (origin < b), target_end=b), name)
-            for name, a, b in (
-                ('training', start, train_end),
-                ('validation', train_end, validation_end),
-                ('test', validation_end, end),
+    blocks = (
+        ('training', start, train_end),
+        ('validation', train_end, validation_end),
+        ('test', validation_end, end),
+    )
+    if assignment == 'origin':
+        return SampleSplits(
+            *(
+                _non_empty(
+                    samples.subset((origin >= a) & (origin < b), target_end=b), name
+                )
+                for name, a, b in blocks
             )
         )
-    )
+    subsets = []
+    for name, a, b in blocks:
+        candidate = (origin >= max(start, a - samples.horizon)) & (origin < b)
+        subset = samples.subset(candidate, target_end=b, target_start=a)
+        subsets.append(
+            _non_empty(subset.subset(np.any(np.isfinite(subset.targets), axis=1)), name)
+        )
+    return SampleSplits(*subsets)
 
 
 def split_spatial(

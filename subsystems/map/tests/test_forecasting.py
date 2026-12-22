@@ -325,3 +325,41 @@ def test_shipped_config_has_no_alert_settings() -> None:
     config['anomaly_detection'] = {'zscore_threshold': 1.5}
     with pytest.raises(KeyError, match='anomaly_detection'):
         MapContext.from_config(config)
+
+
+def test_target_assignment_split_scores_every_lead_without_leakage() -> None:
+    target = np.arange(20, dtype=float)[:, None, None] * np.ones((1, 1, 2))
+    samples = build_forecast_samples(_loaded(target), ['x'], 'target', horizon=3)
+    by_origin = split_temporal(samples, 0, 20, 0.6, 0.2, 0.2)
+    by_target = split_temporal(samples, 0, 20, 0.6, 0.2, 0.2, assignment='target')
+    for name, a, b in (('train', 0, 12), ('validation', 12, 16), ('test', 16, 20)):
+        subset = getattr(by_target, name)
+        index = subset.target_indices[np.isfinite(subset.targets)]
+        assert index.min() >= max(a, 1) and index.max() < b
+        # Each lead has one target per block acquisition (origins may precede it).
+        if name != 'train':
+            for lead in range(3):
+                observed = np.isfinite(subset.targets[:, lead])
+                assert np.unique(subset.target_indices[observed, lead]).size == b - a
+    # The origin split loses the long leads of the short test block.
+    assert (
+        np.isfinite(by_origin.test.targets[:, 2]).sum()
+        < np.isfinite(by_target.test.targets[:, 2]).sum()
+    )
+    with pytest.raises(ValueError):
+        split_temporal(samples, 0, 20, 0.6, 0.2, 0.2, assignment='pixel')
+
+
+def test_origin_relative_features_subtract_the_origin_value() -> None:
+    target = np.arange(10, dtype=float)[:, None, None] * np.ones((1, 1, 2))
+    loaded = _loaded(target, {'x': 5.0 + target**2})
+    samples = build_forecast_samples(
+        loaded, ['x'], 'target', horizon=1, look_back=3, origin_relative=['x']
+    )
+    absolute = build_forecast_samples(loaded, ['x'], 'target', horizon=1, look_back=3)
+    np.testing.assert_allclose(
+        samples.features, absolute.features - absolute.features[:, -1:, :]
+    )
+    np.testing.assert_allclose(samples.features[:, -1, :], 0.0)
+    with pytest.raises(KeyError):
+        build_forecast_samples(loaded, ['x'], 'target', 1, origin_relative=['y'])

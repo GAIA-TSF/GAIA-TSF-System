@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # MAP research experiments on Cadia: simplified design (see DESIGN.md).
 #   python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml
 #
@@ -13,11 +14,51 @@ base_config: ../config.yaml   # relative to this file
 dataset: slope_dataset
 # CONST is the untrained baseline; TRF and LSTM are learned (TREND dropped).
 models: [constant, trf, lstm]
+=======
+# MAP research experiments, paper 1: Cadia (failure 9 March 2018).
+#   python3 subsystems/map/run_experiments.py --plan subsystems/map/experiments/cadia.yaml
+# Stages run in order: E2 reads the E1 optima, E3 the E2 models, E4 the
+# frozen E2 three-step models.
+# Outputs: <experiment_dir>/results/experiments/<name>/{e1_model_optimisation,
+# e2_benchmark,e3_uncertainty,e4_early_warning}; MAP models and forecasts as
+# <name>_e1_<model> and <name>_e2_<model>_h<HH>.
+name: cadia
+base_config: ../config.yaml   # relative to this file
+dataset: slope_dataset
+models: [trf, lstm]           # learned models; constant (persistence) is always included
+# Dotted overrides of the base config, applied to every stage.
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 overrides:
   datasets.slope_dataset.experiment_dir: /home/lukas/GAIA-TSF/tsf_experiments/slope_monitoring_cadia
+  # Prediction target: Delta y = y(t+h) - y(t) (always, in MAP).
+  # Input LOS history relative to the origin: y'_i = y_i - y_t.
+  datasets.slope_dataset.origin_relative_features: [cumulative_los_current]
+  # Input features, identical for TRF and LSTM (section 3.3).
+  datasets.slope_dataset.features:
+    - cumulative_los_current
+    - velocity_lag1
+    - velocity_lag2
+    - velocity_lag3
+    - acceleration_lag1
+    - acceleration_lag2
+    - acceleration_lag3
+  datasets.slope_dataset.temporal_windows:
+    calibration: {start_date: '2015-01-01', end_date: '2017-04-01'}   # end exclusive
+    monitoring: {start_date: '2017-04-01', end_date: '2018-02-25'}
+  # A row (origin t, lead h) belongs to the train/validation/test block that
+  # holds its target date t+h. Cadia has 50 calibration dates (about 7
+  # validation, 8 test): an origin split would leave no lead-10 rows.
+  datasets.slope_dataset.split:
+    method: temporal
+    temporal_assignment: target
+    train_ratio: 0.70
+    validation_ratio: 0.15
+    test_ratio: 0.15
+  seed: 42
   plotting.enabled: true
   explainability.enabled: false
 
+<<<<<<< HEAD
 # Identical for all models and experiments. Base config features:
 # cumulative_los_current, velocity_lag1-3, acceleration_lag1-3.
 forecasting:
@@ -44,9 +85,15 @@ regimes:
     G3: {label: strongly deforming,      quantiles: [0.667, 1.0]}
 
 # E1: reuse existing optimisation; no new grid search.
+=======
+# E1 (RQ2 look-back, RQ4 complexity): full grids, one fit per candidate on
+# the train block, scored on the validation block (test unseen).
+# Selection: highest mean validation FSS = 1 - MAE_model / MAE_persistence over leads.
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 e1_model_optimisation:
   mode: reuse                     # reuse (settings below) | search (grid below)
   horizon: 3
+<<<<<<< HEAD
   selection_criterion: validation_mae   # mean over leads, common validation samples
   selected:
     trf:
@@ -132,3 +179,79 @@ e4_added_value:
   heatmaps:                       # Fig. 5: 2 x 2; rows G1..G3, columns horizons
     colour_limits: [-0.5, 0.5]
     centre: 0.0
+=======
+  validation: split      # split (one fit per candidate) | folds (rolling origin)
+  # Fit and score every candidate on the rows valid for the longest look-back,
+  # so look-backs differ only in the history they see.
+  common_samples: true
+  search:
+    trf:                 # 3 x 1 x 3 x 2 = 18 runs (E1a)
+      look_back: [3, 6, 12]
+      n_estimators: [200]
+      max_depth: [5, 10, 20]
+      min_samples_leaf: [10, 50]
+    lstm:                # 3 x 3 x 1 x 1 x 2 = 18 runs (E1b)
+      look_back: [3, 6, 12]
+      hidden_size: [16, 32, 64]
+      num_layers: [1]
+      dropout: [0.0]
+      optimizer.lr: [0.0003, 0.001]
+  fixed:                 # applied to every candidate (dotted keys)
+    lstm:
+      training.batch_size: 256
+      training.epochs: 50
+      training.early_stopping_patience: 5  # on validation loss; best weights kept
+  complexity_axis:       # x-axis of skill_vs_complexity.png (Fig. 4)
+    trf: max_depth
+    lstm: hidden_size
+
+# E2 (RQ1 model, RQ3 horizon): persistence once at H10 (E2-C-H10), TRF and
+# LSTM with the E1 optima at every horizon (E2-T-H01 ... E2-L-H10): 9 runs.
+# All leads of the H10 models on common rows give the error-growth curve;
+# each shorter model is also scored at its own horizon.
+e2_benchmark:
+  horizons: [1, 3, 5, 10]
+  # constant_horizon: 10       # default: the longest horizon
+  evaluations: [test]          # held-out normal test block only; add monitoring for diagnostics
+  skip_existing: true          # reuse a run whose model and forecasts match the config
+  # Untrained statistical baselines from the target's own history, scored on
+  # the same rows (RQ1: does ML beat simple statistics?).
+  baselines:
+    trailing_mean: {window: 5}   # mean of the window, same for every lead
+    linear_trend: {window: 6}    # least-squares line in time, extrapolated
+
+# E3 (RQ6): per-lead intervals from validation residual quantiles, scored on
+# the E2 test rows. No additional training.
+e3_uncertainty:
+  interval_levels: [0.5, 0.8, 0.9, 0.95]
+  primary_level: 0.9
+
+# E4 (RQ7): frozen models replay the monitoring period at lead 3; ALE engine B
+# (L1 z-score, L2 CUSUM + spatial coherence, L3 regime) issues the alerts.
+e4_early_warning:
+  lead: 3
+  model_horizon: 3             # TRF/LSTM: E2-T-H03, E2-L-H03; constant: E2-C-H10
+  # Held-out calibration residuals for mu_h, sigma_h and the L1 threshold.
+  # [test] matches ALE's independent calibration population.
+  calibration_roles: [test]
+  site:
+    site_id: cadia
+    failure_date: '2018-03-09'
+  threshold_calibration:
+    direction: negative        # settlement: motion away from the satellite
+    exceedance: 0.05           # same normal-residual exceedance for every model
+  alert:
+    level: 2                   # ALE sector severity counted as an alert (L2)
+    sustained: 2               # consecutive acquisitions for a sustained alert
+    # Sustained alerts confirmed within this many days before the failure are
+    # warnings; earlier ones are false alerts. null: every alert before the
+    # failure is a warning.
+    warning_window_days: null
+  # replay_mask: failure_area.tif  # optional GeoTIFF in static/ for the Fig. 7 medians
+  ale:
+    base_config: ../../ale/config/ale.yaml        # ALE (ale-dev branch); relative to this file
+    # three_level_config: ../../ale/config/three_level.yaml  # default: next to base_config
+    package_dir: ../../ale                         # put on PYTHONPATH to run ALE
+    run: true                                      # run ALE when its files are present
+    overrides: {}                                  # dotted keys, same for every model
+>>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2

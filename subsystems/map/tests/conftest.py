@@ -135,6 +135,27 @@ def project_config(root: Path, dataset: str, model: str, horizon: int = 3) -> di
         'monitoring': {'start_date': DATES[28], 'end_date': DATES[-1]},
     }
     config['forecast']['horizon'] = horizon
+    # Pin what the tests assert, independent of experiment edits to config.yaml.
+    config.setdefault('explainability', {})['enabled'] = False  # shap is optional
+    config.setdefault('plotting', {})['enabled'] = False
+    if dataset == 'slope_dataset':
+        entry['target_variable'] = 'cumulative_los'
+        entry['features'] = [
+            'cumulative_los_current',
+            'velocity_lag1',
+            'velocity_lag2',
+            'velocity_lag3',
+            'acceleration_lag1',
+            'cumulative_los_roll_deviation',
+            'velocity_roll_mean',
+        ]
+        entry.pop('origin_relative_features', None)
+        entry['split'] = {
+            'method': 'temporal',
+            'train_ratio': 0.7,
+            'validation_ratio': 0.15,
+            'test_ratio': 0.15,
+        }
     config['models']['trf'].update(n_estimators=10, n_jobs=1)
     config['models']['lstm'].update(hidden_size=4, num_layers=1, look_back=3)
     config['models']['lstm']['training'].update(epochs=2, batch_size=64)
