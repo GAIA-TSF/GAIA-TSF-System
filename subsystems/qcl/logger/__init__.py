@@ -13,6 +13,7 @@ from subsystems.qcl.logger.db import (
 )
 
 from lib.config import SettingsReader
+from lib.version import git_commit
 
 
 # register custom levels (defined in db module)
@@ -257,6 +258,22 @@ class Logger:
             base_logger.propagate = False
 
             cls._configured = True
+            log_commit = True
+        else:
+            log_commit = False
 
         # Return the custom adapter so callers can use task_started()/task_finished()
-        return CustomLoggerAdapter(base_logger, context)
+        adapter = CustomLoggerAdapter(base_logger, context)
+
+        if log_commit:
+            # log code version once per process (reproducibility of results)
+            commit, branch = git_commit()
+            if commit:
+                adapter.info(
+                    f'GAIA-TSF git commit: {commit}'
+                    + (f' (branch: {branch})' if branch else ' (detached HEAD)')
+                )
+            else:
+                adapter.warning('GAIA-TSF git commit: unknown')
+
+        return adapter
