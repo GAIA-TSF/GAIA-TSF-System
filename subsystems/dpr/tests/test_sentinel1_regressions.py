@@ -38,6 +38,25 @@ def phase_grid(values):
     )
 
 
+def test_logs_dem_file(pipeline, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        'subsystems.dpr.preprocessing_pipelines.sentinel1.Tiles', Mock()
+    )
+    pipeline.logger = Mock()
+    dem = tmp_path / 'dem.nc'
+    aoi = box(0, 0, 1, 1)
+
+    pipeline._download_dem(aoi, dem)
+    dem.touch()
+    pipeline._download_dem(aoi, dem)
+    pipeline._load_dem_and_landmask(aoi, dem, tmp_path / 'landmask.nc')
+
+    messages = [call.args[0] for call in pipeline.logger.info.call_args_list]
+    assert messages[0] == f'Downloading SRTM DEM for AOI to {dem}'
+    assert messages[1] == f'Reusing existing DEM file: {dem}'
+    assert f'DEM file to be used: {dem}' in messages
+
+
 def test_preserves_broad_deformation(pipeline):
     y, x = np.mgrid[-1:1:40j, -1:1:40j]
     bowl = 5 * np.exp(-(x * x + y * y))

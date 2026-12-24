@@ -246,7 +246,10 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :param Path output_dem: Path to output DEM file.
         :return: None
         """
-        self.logger.info('Downloading DEM for AOI.')
+        if Path(output_dem).exists():
+            self.logger.info(f'Reusing existing DEM file: {output_dem}')
+        else:
+            self.logger.info(f'Downloading SRTM DEM for AOI to {output_dem}')
         # inconsistent tile shapes detected with GLO -> switching to SRTM
         Tiles().download_dem(aoi, filename=output_dem, provider='SRTM', skip_exist=True)
 
@@ -586,6 +589,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :return: None
         """
         self.logger.info('Loading DEM and landmask to reframed Sentinel-1 data.')
+        self.logger.info(f'DEM file to be used: {dem}')
         self.sbas.load_dem(str(dem), aoi)
         self.sbas.load_landmask(str(landmask))
 
