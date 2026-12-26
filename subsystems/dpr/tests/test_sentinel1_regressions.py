@@ -38,6 +38,115 @@ def phase_grid(values):
     )
 
 
+def test_logs_dem_file(pipeline, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        'subsystems.dpr.preprocessing_pipelines.sentinel1.Tiles', Mock()
+    )
+    pipeline.logger = Mock()
+    dem = tmp_path / 'dem.nc'
+    aoi = box(0, 0, 1, 1)
+
+    pipeline._download_dem(aoi, dem)
+    dem.touch()
+    pipeline._download_dem(aoi, dem)
+    pipeline._load_dem_and_landmask(aoi, dem, tmp_path / 'landmask.nc')
+
+    messages = [call.args[0] for call in pipeline.logger.info.call_args_list]
+    assert messages[0] == f'Downloading SRTM DEM for AOI to {dem}'
+    assert messages[1] == f'Reusing existing DEM file: {dem}'
+    assert f'DEM file to be used: {dem}' in messages
+
+
+def write_dem(path, crs='EPSG:32629', size=100, gap=False):
+    # 100 x 100 pixels of 20 m; nodata outside the 1 km core used as AOI
+    heights = np.full((size, size), -32767, dtype='float32')
+    heights[10:-10, 10:-10] = 250
+    if gap:
+        heights[45:55, 45:55] = -32767
+    with rasterio.open(
+        path,
+        'w',
+        driver='GTiff',
+        dtype='float32',
+        count=1,
+        width=size,
+        height=size,
+        crs=crs,
+        transform=rasterio.transform.from_origin(666000, 4163000, 20, 20),
+        nodata=-32767,
+    ) as dst:
+        dst.write(heights, 1)
+    return path
+
+
+@pytest.fixture
+def dem_aoi():
+    from rasterio.warp import transform_bounds
+
+    return box(
+        *transform_bounds('EPSG:32629', 'EPSG:4326', 666500, 4161500, 667500, 4162500)
+    )
+
+
+@pytest.mark.parametrize('resolution', [10.0, 50.0])
+def test_prepare_dem_converts_utm_to_wgs84(pipeline, dem_aoi, tmp_path, resolution):
+    source = write_dem(tmp_path / 'utm.tif')
+    output = pipeline._prepare_dem(
+        dem_aoi, source, tmp_path / 'out' / 'dem.tif', resolution
+    )
+    with rasterio.open(output) as ds:
+        assert ds.crs.to_epsg() == 4326
+        np.testing.assert_allclose(ds.bounds, dem_aoi.bounds)
+        np.testing.assert_allclose(ds.read(1), 250)
+        assert ds.res[1] * 111320 == pytest.approx(resolution, rel=0.05)
+
+
+@pytest.mark.parametrize(
+    'name, stage', [('dem.nc', '_download_dem'), ('dem.tif', '_prepare_dem')]
+)
+def test_dem_path_type_selects_download_or_conversion(
+    pipeline, monkeypatch, tmp_path, name, stage
+):
+    class StopError(Exception):
+        pass
+
+    pipeline._config = {
+        'datadir': tmp_path,
+        'aoi': box(0, 0, 1, 1),
+        'dem_path': tmp_path / name,
+        'result_dir': tmp_path / 'results',
+        'target_resolution': 20.0,
+    }
+    monkeypatch.setattr(pipeline, '_download_orbits', Mock(__name__='orbits'))
+    for method in ('_download_dem', '_prepare_dem'):
+        error = StopError if method == stage else AssertionError
+        monkeypatch.setattr(pipeline, method, Mock(side_effect=error))
+    with pytest.raises(StopError):
+        pipeline._run_processing()
+    assert getattr(pipeline, stage).call_args.args[1] == tmp_path / name
+    if stage == '_prepare_dem':
+        assert pipeline._prepare_dem.call_args.args[2:] == (
+            tmp_path / 'dem_wgs84.tif',
+            20.0,
+        )
+
+
+def test_prepare_dem_rejects_unusable_dem(pipeline, dem_aoi, tmp_path):
+    output = tmp_path / 'dem.tif'
+    with pytest.raises(GaiaConfigError, match='not found'):
+        pipeline._prepare_dem(dem_aoi, tmp_path / 'none.tif', output, 10.0)
+    with pytest.raises(GaiaConfigError, match='CRS is not defined'):
+        source = write_dem(tmp_path / 'nocrs.tif', crs=None)
+        pipeline._prepare_dem(dem_aoi, source, output, 10.0)
+    with pytest.raises(GaiaConfigError, match='not covered'):
+        source = write_dem(tmp_path / 'gap.tif', gap=True)
+        pipeline._prepare_dem(dem_aoi, source, output, 10.0)
+    with pytest.raises(GaiaConfigError, match='not covered'):
+        source = write_dem(tmp_path / 'utm.tif')
+        pipeline._prepare_dem(dem_aoi.buffer(0.01), source, output, 10.0)
+    assert not output.exists()
+
+
 def test_preserves_broad_deformation(pipeline):
     y, x = np.mgrid[-1:1:40j, -1:1:40j]
     bowl = 5 * np.exp(-(x * x + y * y))
