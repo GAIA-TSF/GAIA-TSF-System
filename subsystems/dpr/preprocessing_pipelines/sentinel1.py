@@ -51,7 +51,9 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             },
             'dem_path': {
                 'dtype': PosixPath,
-                'description': 'Path where the DEM file will be downloaded and later used',
+                'description': 'Path to the DEM file. NetCDF (.nc): WGS84 DEM used as is, SRTM is downloaded '
+                'there if the file does not exist. Other rasters (e.g. GeoTIFF): existing DEM in any CRS, '
+                'heights in metres above the geoid, must fully cover the AOI bounding box',
             },
             'landmask_path': {
                 'dtype': PosixPath,
@@ -145,6 +147,11 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 'dtype': int,
                 'required': False,
                 'description': 'Target CRS of the output raster files',
+            },
+            'target_resolution': {
+                'dtype': float,
+                'default': 10.0,
+                'description': 'Pixel size (m) to which a project DEM is resampled',
             },
         },
     }
@@ -252,6 +259,88 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             self.logger.info(f'Downloading SRTM DEM for AOI to {output_dem}')
         # inconsistent tile shapes detected with GLO -> switching to SRTM
         Tiles().download_dem(aoi, filename=output_dem, provider='SRTM', skip_exist=True)
+
+    def _prepare_dem(self, aoi, source, output_dem, resolution):
+        """Convert a project DEM to the WGS84 lon/lat grid required by PyGMTSAR.
+
+        PyGMTSAR neither reprojects the DEM nor masks its nodata values. The DEM
+        is cropped to the AOI bounding box, as the downloaded SRTM DEM is. Heights
+        must be above the geoid: PyGMTSAR adds the EGM96 geoid when loading.
+
+        :param str | BaseGeometry aoi: WKT string or Shapely Polygon representing the area of interest.
+        :param Path source: Path to the project DEM in any CRS.
+        :param Path output_dem: Path to output GeoTIFF file (EPSG:4326).
+        :param float resolution: Approximate output pixel size in metres.
+        :return: Path to output DEM file.
+        :rtype: Path
+        """
+        source, output_dem = Path(source), Path(output_dem)
+        if not resolution > 0:
+            raise GaiaConfigError(
+                f'target_resolution must be positive (got {resolution}).', self.logger
+            )
+        if not source.is_file():
+            raise GaiaConfigError(f'DEM file not found: {source}', self.logger)
+        west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
+        dlat = resolution / 111320
+        dlon = dlat / math.cos(math.radians((south + north) / 2))
+        width = math.ceil((east - west) / dlon)
+        height = math.ceil((north - south) / dlat)
+        transform = rasterio.transform.from_bounds(
+            west, south, east, north, width, height
+        )
+        dem = np.full((height, width), np.nan, dtype='float32')
+
+        with rasterio.open(source) as src:
+            if src.crs is None:
+                raise GaiaConfigError(f'DEM {source}: CRS is not defined.', self.logger)
+            self.logger.info(
+                f'Project DEM: {source} (CRS: {src.crs.to_string()}, '
+                f'pixel size: {src.res[0]:g} x {src.res[1]:g}, nodata: {src.nodata})'
+            )
+            src_transform, _, _ = calculate_default_transform(
+                src.crs, 'EPSG:4326', src.width, src.height, *src.bounds
+            )
+            # average all the source pixels when downsampling
+            finer = abs(src_transform.e) < dlat
+            reproject(
+                source=rasterio.band(src, 1),
+                destination=dem,
+                src_nodata=src.nodata,
+                dst_transform=transform,
+                dst_crs='EPSG:4326',
+                dst_nodata=np.nan,
+                resampling=Resampling.average if finer else Resampling.bilinear,
+            )
+
+        missing = float(np.isnan(dem).mean())
+        if missing > 0:
+            raise GaiaConfigError(
+                f'DEM {source}: {missing:.1%} of the AOI bounding box is not covered '
+                'or has nodata values.',
+                self.logger,
+            )
+
+        output_dem.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(
+            output_dem,
+            'w',
+            driver='GTiff',
+            dtype='float32',
+            count=1,
+            width=width,
+            height=height,
+            crs='EPSG:4326',
+            transform=transform,
+            nodata=np.nan,
+            compress='deflate',
+        ) as dst:
+            dst.write(dem, 1)
+        self.logger.info(
+            f'Project DEM converted to WGS84: {output_dem} (~{resolution:g} m, '
+            f'heights {dem.min():.1f} to {dem.max():.1f} m)'
+        )
+        return output_dem
 
     def _download_landmask(self, aoi, output_landmask):
         """Download landmask.
@@ -2260,8 +2349,21 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             )
 
         step = self._run_stage
+        dem_path = self._config['dem_path']
+        convert_dem = dem_path.suffix.lower() != '.nc'
+        if convert_dem:
+            # first stage: fail before any download if the DEM is unusable; stored
+            # in datadir (as the SRTM DEM), workdir is reset when stacking scenes
+            dem_path = step(
+                self._prepare_dem,
+                self._config['aoi'],
+                dem_path,
+                Path(self._config['datadir']) / 'dem_wgs84.tif',
+                self._config['target_resolution'],
+            )
         step(self._download_orbits, self._config['datadir'])
-        step(self._download_dem, self._config['aoi'], self._config['dem_path'])
+        if not convert_dem:
+            step(self._download_dem, self._config['aoi'], dem_path)
         step(
             self._download_landmask, self._config['aoi'], self._config['landmask_path']
         )
@@ -2271,7 +2373,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         step(
             self._load_dem_and_landmask,
             self._config['aoi'],
-            self._config['dem_path'],
+            dem_path,
             self._config['landmask_path'],
         )
         step(self._align_images)
