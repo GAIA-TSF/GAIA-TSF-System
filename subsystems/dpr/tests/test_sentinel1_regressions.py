@@ -423,3 +423,66 @@ def test_coordinate_mismatch_fails_before_inversion(pipeline):
     with pytest.raises(GaiaDataError, match='align'):
         pipeline._compute_displacement()
     pipeline.sbas.lstsq.assert_not_called()
+
+
+def write_grid(aoi, filename, skip_exist=False):
+    """Mimic PyGMTSAR Tiles: 1 arc-second pixel centres inside the AOI."""
+    west, south, east, north = aoi.bounds
+    step = 1 / 3600
+    lat = np.arange(np.ceil(south / step), np.floor(north / step) + 1) * step
+    lon = np.arange(np.ceil(west / step), np.floor(east / step) + 1) * step
+    grid = xr.DataArray(
+        np.ones((lat.size, lon.size)),
+        dims=('lat', 'lon'),
+        coords={'lat': lat, 'lon': lon},
+    )
+    grid.rename('z').to_netcdf(filename)
+    return grid
+
+
+OLD_AOI = box(148.98, -33.534, 149.032, -33.475)
+NEW_AOI = box(148.98, -33.534, 149.032, -33.463)
+
+
+def test_existing_tiles_are_reused_when_covering_aoi(pipeline, tmp_path):
+    path = tmp_path / 'dem.nc'
+    write_grid(OLD_AOI, path)
+    download = Mock()
+    pipeline._fetch_tiles('DEM', OLD_AOI, path, download)
+    pipeline._fetch_tiles('DEM', OLD_AOI.wkt, path, download)
+    pipeline._fetch_tiles('DEM', OLD_AOI.buffer(-0.01), path, download)
+    download.assert_not_called()
+
+
+def test_tiles_are_replaced_when_aoi_grows(pipeline, tmp_path):
+    path = tmp_path / 'landmask.nc'
+    write_grid(OLD_AOI, path)
+    previous = path.read_bytes()
+    assert not pipeline._grid_covers(path, NEW_AOI)
+    pipeline._fetch_tiles('landmask', NEW_AOI, path, write_grid)
+    assert pipeline._grid_covers(path, NEW_AOI)
+    (backup,) = tmp_path.glob('landmask.nc.*.bak')
+    assert backup.read_bytes() == previous
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+@pytest.mark.parametrize(
+    'download', [Mock(return_value=None), Mock(side_effect=OSError('offline'))]
+)
+def test_failed_download_keeps_existing_tiles(pipeline, tmp_path, download):
+    path = tmp_path / 'dem.nc'
+    write_grid(OLD_AOI, path)
+    previous = path.read_bytes()
+    with pytest.raises((GaiaDataError, OSError)):
+        pipeline._fetch_tiles('DEM', NEW_AOI, path, download)
+    assert path.read_bytes() == previous
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_unavailable_tiles_do_not_pile_up_backups(pipeline, tmp_path):
+    path = tmp_path / 'dem.nc'
+    write_grid(OLD_AOI, path)
+    pipeline._fetch_tiles(
+        'DEM', NEW_AOI, path, lambda aoi, **kwargs: write_grid(OLD_AOI, **kwargs)
+    )
+    assert list(tmp_path.iterdir()) == [path]
