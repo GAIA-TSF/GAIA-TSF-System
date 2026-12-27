@@ -5,7 +5,6 @@ import time
 from pathlib import Path, PosixPath
 from collections import defaultdict
 from datetime import datetime, timezone
-from functools import partial
 
 import dask
 from dask.distributed import Client, futures_of, wait
@@ -52,11 +51,11 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             },
             'dem_path': {
                 'dtype': PosixPath,
-                'description': 'Path where the DEM file will be downloaded and later used; downloaded again if it does not cover the AOI',
+                'description': 'Path where the DEM file will be downloaded and later used',
             },
             'landmask_path': {
                 'dtype': PosixPath,
-                'description': 'Path where the landmask file will be downloaded and later used; downloaded again if it does not cover the AOI',
+                'description': 'Path where the landmask file will be downloaded and later used',
             },
             'basedays': {
                 'dtype': list,
@@ -240,78 +239,29 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         )
         S1.download_orbits(datadir, s1)
 
-    @staticmethod
-    def _grid_covers(path, aoi):
-        """Check that a WGS84 lat/lon grid covers the AOI bounding box.
+    def _backup_outdated(self, path, aoi):
+        """Move aside an existing DEM or landmask which does not cover the AOI.
 
-        Downloaded grids are cropped to the pixel centres inside the AOI, so up to
-        one pixel may be missing on each side.
-
-        :param Path path: Path to NetCDF file.
+        :param Path path: Path to NetCDF file (WGS84).
         :param str | BaseGeometry aoi: WKT string or Shapely Polygon representing the area of interest.
-        :return: True if the AOI bounding box is covered.
-        :rtype: bool
+        :return: None
         """
+        if not path.exists():
+            return
         west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
-        # PyGMTSAR stores no CRS in the file, the grid is always WGS84 lon/lat
         with rasterio.open(path) as src:
             left, bottom, right, top = src.bounds
             dx, dy = src.res
-        return (
-            left <= west + dx
-            and right >= east - dx
-            and bottom <= south + dy
-            and top >= north - dy
-        )
-
-    def _fetch_tiles(self, label, aoi, output, download):
-        """Download a DEM or landmask unless the existing file covers the AOI.
-
-        A file left from a smaller or shifted AOI would silently mask out the rest
-        of the current one. It is replaced, but kept as a backup because it may
-        have been supplied by the user.
-
-        :param str label: Name used in the log messages.
-        :param str | BaseGeometry aoi: WKT string or Shapely Polygon representing the area of interest.
-        :param Path output: Path to output NetCDF file.
-        :param callable download: PyGMTSAR download function (geometry, filename, skip_exist).
-        :return: None
-        """
-        output = Path(output)
-        exists = output.exists()
-        if exists:
-            if self._grid_covers(output, aoi):
-                self.logger.info(f'Reusing existing {label} file: {output}')
-                return
-            self.logger.warning(
-                f'Existing {label} file {output} does not cover the AOI, downloading it again.'
-            )
-        else:
-            self.logger.info(f'Downloading {label} for AOI to {output}')
-
-        # the existing file stays in place until the download succeeds
-        partial_path = output.with_name(f'.{output.stem}_{os.getpid()}{output.suffix}')
-        try:
-            grid = download(aoi, filename=str(partial_path), skip_exist=False)
-            if grid is None or not partial_path.exists():
-                raise GaiaDataError(f'No {label} tiles available for AOI.', self.logger)
-            if exists:
-                with rasterio.open(output) as old, rasterio.open(partial_path) as new:
-                    unchanged = old.shape == new.shape and old.transform.almost_equals(
-                        new.transform
-                    )
-                if unchanged:
-                    self.logger.warning(
-                        f'No {label} tiles available for the rest of the AOI, keeping {output}'
-                    )
-                    return
-                stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-                backup = output.with_name(f'{output.name}.{stamp}.bak')
-                output.rename(backup)
-                self.logger.info(f'Previous {label} file kept as {backup}')
-            partial_path.rename(output)
-        finally:
-            partial_path.unlink(missing_ok=True)
+        # downloaded files are cropped to the AOI: up to one pixel may be missing
+        if (
+            left > west + dx
+            or right < east - dx
+            or bottom > south + dy
+            or top < north - dy
+        ):
+            backup = path.with_name(f'{path.name}.{datetime.now():%Y%m%dT%H%M%S}.bak')
+            path.rename(backup)
+            self.logger.warning(f'{path} does not cover the AOI, moved to {backup}')
 
     def _download_dem(self, aoi, output_dem):
         """Download DEM.
@@ -320,10 +270,10 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :param Path output_dem: Path to output DEM file.
         :return: None
         """
+        self._backup_outdated(output_dem, aoi)
+        self.logger.info('Downloading DEM for AOI.')
         # inconsistent tile shapes detected with GLO -> switching to SRTM
-        self._fetch_tiles(
-            'DEM', aoi, output_dem, partial(Tiles().download_dem, provider='SRTM')
-        )
+        Tiles().download_dem(aoi, filename=output_dem, provider='SRTM', skip_exist=True)
 
     def _download_landmask(self, aoi, output_landmask):
         """Download landmask.
@@ -332,7 +282,11 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :param Path output_landmask: Path to output landmask file.
         :return: None
         """
-        self._fetch_tiles('landmask', aoi, output_landmask, Tiles().download_landmask)
+        self._backup_outdated(output_landmask, aoi)
+        self.logger.info('Downloading landmask for AOI.')
+        Tiles().download_landmask(
+            aoi, filename=output_landmask, skip_exist=True
+        ).fillna(0)
 
     def _run_dask_cluster(self, **kwargs):
         """Run Dask Cluster Client for computation.
