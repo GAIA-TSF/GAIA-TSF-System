@@ -13,11 +13,7 @@ import yaml
 
 LOGGER = logging.getLogger(__name__)
 MODELS = ('constant', 'trf', 'lstm')
-<<<<<<< HEAD
 HORIZONS = (1, 3, 5, 7, 10)
-=======
-HORIZONS = (1, 3, 5, 10)
->>>>>>> b3828fa28d79a7cfa55b729eea261d8106f3a6c2
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 _LAGGED = re.compile(r'(^|_)lag\d+$')
 # Alert-era keys that MAP no longer reads; fail loudly instead of ignoring them.

@@ -26,8 +26,8 @@ The linear-trend model (TREND) was dropped: its window length is arbitrary,
 and it extrapolates the momentary trend. CONST is the only reference.
 
 E1 uses regularised grids, so the learned models generalise:
-- TRF: at least 50 samples per leaf, `max_features` 0.33 or 1.0, bagging on half of the rows;
-- LSTM: one layer, hidden 16–32, dropout, L2 weight decay, early stopping.
+- TRF: 50–500 samples per leaf, depth 3–20, `max_features` 0.33 or 1.0, bagging on half of the rows;
+- LSTM: one layer, hidden 8–32, dropout 0.3–0.5, L2 weight decay 1e-3–1e-1 (AdamW), early stopping on a spatial-block holdout.
 
 Look-backs of 3, 6 and 12 acquisitions (about 1.5, 3 and 6 months) stay in
 both grids, so validation chooses the temporal memory. Selection rule: among
