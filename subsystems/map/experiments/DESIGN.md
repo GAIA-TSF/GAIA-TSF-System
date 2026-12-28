@@ -26,7 +26,7 @@ The linear-trend model (TREND) was dropped: its window length is arbitrary,
 and it extrapolates the momentary trend. CONST is the only reference.
 
 E1 uses regularised grids, so the learned models generalise:
-- TRF: 50–500 samples per leaf, depth 3–20, `max_features` 0.33 or 1.0, bagging on half of the rows;
+- TRF: 50–150 samples per leaf, depth 3–20, `max_features` 0.33 or 1.0, bagging on half of the rows;
 - LSTM: one layer, hidden 8–32, dropout 0.3–0.5, L2 weight decay 1e-3–1e-1 (AdamW), early stopping on a spatial-block holdout.
 
 Look-backs of 3, 6 and 12 acquisitions (about 1.5, 3 and 6 months) stay in
@@ -193,7 +193,7 @@ These are starting points, to be reviewed once the first results are in:
 
 | Setting | Value | Plan key |
 |---|---|---|
-| E1 selection tolerance | 0.02 validation MAE gain | `e1_model_optimisation.selection.tolerance` |
+| E1 selection tolerance | TRF 0.01, LSTM 0.02 validation MAE gain | `e1_model_optimisation.selection.tolerance` |
 | Regime smoothing, minimum region | 30 m, 2,500 m² | `regimes.smoothing_radius_m`, `regimes.min_region_m2` |
 | E3 Level-1 threshold | \|z\| > 2 (robust z: median, 1.4826 × MAD) | `e3_uncertainty.anomaly.z_threshold`, `scale` |
 | Representative pixels | closest to the regime median rate, complete training history | `e2_forecasting.figures.trajectories.selection` |

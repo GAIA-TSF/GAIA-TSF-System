@@ -108,6 +108,11 @@ def test_e1_selection_prefers_smallest_gap_within_tolerance() -> None:
     assert _select_winner(records, {})['name'] == 'best'
     assert _select_winner(records, {'tolerance': 0.02})['name'] == 'stable'
     assert _select_winner(records, {'tolerance': 0.1})['name'] == 'poor'
+    per_model = {'tolerance': {'trf': 0.0, 'lstm': 0.02}}
+    assert _select_winner(records, per_model, 'trf')['name'] == 'best'
+    assert _select_winner(records, per_model, 'lstm')['name'] == 'stable'
+    with pytest.raises(KeyError):
+        _select_winner(records, per_model, 'constant')
     with pytest.raises(ValueError):
         _select_winner(records, {'tolerance': -1})
 

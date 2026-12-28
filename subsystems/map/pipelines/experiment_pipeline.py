@@ -351,7 +351,7 @@ def run_e1(plan: dict[str, Any]) -> dict[str, Any]:
                 len(grids[model_name]),
             )
             continue
-        winner = _select_winner(own, spec.get('selection') or {})
+        winner = _select_winner(own, spec.get('selection') or {}, model_name)
         best[model_name] = {
             'params': {
                 **((spec.get('fixed') or {}).get(model_name) or {}),
@@ -378,7 +378,9 @@ def run_e1(plan: dict[str, Any]) -> dict[str, Any]:
         'score': 'mean over leads of validation MAE gain 1 - MAE_model / MAE_constant',
         'candidates': {model: len(grid) for model, grid in grids.items()},
         'selection': {
-            'tolerance': float((spec.get('selection') or {}).get('tolerance', 0.0)),
+            'tolerance': {
+                model: _tolerance(spec.get('selection') or {}, model) for model in grids
+            },
             'rule': (
                 'smallest generalisation gap (train - validation gain) among '
                 'candidates within `tolerance` of the highest validation gain'
@@ -463,8 +465,21 @@ def _early_stopping_split(
     return parts
 
 
+def _tolerance(selection: dict[str, Any], model: str | None = None) -> float:
+    """``selection.tolerance``: one value, or per model ``{trf: 0.01, lstm: 0.02}``."""
+    raw = selection.get('tolerance', 0.0)
+    if isinstance(raw, dict):
+        if model not in raw:
+            raise KeyError(f'e1_model_optimisation.selection.tolerance has no value for {model}.')
+        raw = raw[model]
+    tolerance = float(raw)
+    if tolerance < 0:
+        raise ValueError('e1_model_optimisation.selection.tolerance must be >= 0.')
+    return tolerance
+
+
 def _select_winner(
-    records: list[dict[str, Any]], selection: dict[str, Any]
+    records: list[dict[str, Any]], selection: dict[str, Any], model: str | None = None
 ) -> dict[str, Any]:
     """E1 winner: the best-generalising candidate among the near-best.
 
@@ -473,10 +488,9 @@ def _select_winner(
     of the highest is considered equivalent (differences below the
     fold-to-fold noise), and the one with the smallest generalisation gap
     (train gain - validation gain) wins; ties go to higher validation gain.
+    The tolerance may be given per model (``{trf: 0.01, lstm: 0.02}``).
     """
-    tolerance = float(selection.get('tolerance', 0.0))
-    if tolerance < 0:
-        raise ValueError('e1_model_optimisation.selection.tolerance must be >= 0.')
+    tolerance = _tolerance(selection, model)
     top = max(record['validation_gain'] for record in records)
     near = [r for r in records if r['validation_gain'] >= top - tolerance]
 

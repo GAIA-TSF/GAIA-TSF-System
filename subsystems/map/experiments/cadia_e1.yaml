@@ -39,11 +39,15 @@ e1_model_optimisation:
   # LSTM dropout 0.5 and weight decay 1e-2 / 1e-1 (with AdamW the per-step
   # shrinkage is lr x wd: 1e-4 at most tested 1e-3 did nothing, 1e-4 per step
   # is effective). Candidates already in the journal are not refitted.
+  # TRF, third run: leaves of 200 / 500 only lowered the validation gain
+  # (leaf 50 / 100 / 200 / 500 at depth 20: 0.058 / 0.051 / 0.042 / 0.029)
+  # and, with tolerance 0.02, the most constrained near-best tree (leaf 200,
+  # 0.042) won. Leaves 50-150 kept, and TRF selected with tolerance 0.01.
   search:
     trf:                       # 3 x 4 x 4 x 2 = 96
       look_back: [3, 6, 12]
       max_depth: [3, 5, 10, 20]
-      min_samples_leaf: [50, 100, 200, 500]   # >= 50 samples per leaf: no single-pixel leaves
+      min_samples_leaf: [50, 75, 100, 150]   # >= 50 samples per leaf: no single-pixel leaves
       max_features: [0.33, 1.0]          # 0.33 decorrelates the trees
     lstm:                      # 3 x 3 x 2 x 3 = 54
       look_back: [3, 6, 12]
@@ -75,9 +79,9 @@ e1_model_optimisation:
   # removed; > 0 better than persistence), mean over leads.
   # Winner: among candidates within `tolerance` of the highest validation
   # gain (differences below the fold-to-fold noise), the one with the
-  # smallest generalisation gap (train - validation gain). Provisional 0.02.
+  # smallest generalisation gap (train - validation gain). Provisional: TRF 0.01, LSTM 0.02.
   selection:
-    tolerance: 0.02
+    tolerance: {trf: 0.01, lstm: 0.02}   # per model, or one value for all
   complexity_axis:
     trf: max_depth
     lstm: hidden_size 
