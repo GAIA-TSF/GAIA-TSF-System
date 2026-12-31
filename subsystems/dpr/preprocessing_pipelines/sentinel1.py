@@ -22,7 +22,7 @@ import openmeteo_requests
 from timezonefinder import TimezoneFinder
 from retry_requests import retry
 from shapely.wkt import loads
-from pyproj import Transformer
+from pyproj import Geod, Transformer
 import rasterio
 from rasterio.crs import CRS
 from rasterio.warp import calculate_default_transform, reproject, Resampling
@@ -316,10 +316,10 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         if not source.is_file():
             raise GaiaConfigError(f'DEM file not found: {source}', self.logger)
         west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
-        dlat = resolution / self.METERS_PER_DEGREE
-        dlon = dlat / math.cos(math.radians((south + north) / 2))
-        width = math.ceil((east - west) / dlon)
-        height = math.ceil((north - south) / dlat)
+        # AOI size in metres
+        geod, lat = Geod(ellps='WGS84'), (south + north) / 2
+        width = math.ceil(geod.line_length([west, east], [lat, lat]) / resolution)
+        height = math.ceil(geod.line_length([west, west], [south, north]) / resolution)
 
         src = gdal.Open(str(source))
         srs = src.GetSpatialRef()
