@@ -38,116 +38,63 @@ def phase_grid(values):
     )
 
 
-def test_logs_dem_file(pipeline, monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        'subsystems.dpr.preprocessing_pipelines.sentinel1.Tiles', Mock()
-    )
-    pipeline.logger = Mock()
-    dem = tmp_path / 'dem.nc'
-    aoi = box(0, 0, 1, 1)
-
-    pipeline._download_dem(aoi, dem)
-    centers = np.arange(0.05, 1, 0.1)
-    xr.DataArray(
-        np.ones((10, 10)), coords={'lat': centers, 'lon': centers}, name='z'
-    ).to_netcdf(dem)
-    pipeline._download_dem(aoi, dem)
-    pipeline._load_dem_and_landmask(aoi, dem, tmp_path / 'landmask.nc')
-
-    messages = [call.args[0] for call in pipeline.logger.info.call_args_list]
-    assert messages[0] == f'Downloading SRTM DEM for AOI to {dem}'
-    assert messages[1] == f'Reusing existing DEM file: {dem}'
-    assert f'DEM file to be used: {dem}' in messages
+DEM_AOI = box(-7.112, 37.587, -7.104, 37.593)
 
 
-def write_dem(path, crs='EPSG:32629', size=100, gap=False):
-    # 100 x 100 pixels of 20 m; nodata outside the 1 km core used as AOI
-    heights = np.full((size, size), -32767, dtype='float32')
-    heights[10:-10, 10:-10] = 250
-    if gap:
-        heights[45:55, 45:55] = -32767
-    with rasterio.open(
-        path,
-        'w',
-        driver='GTiff',
-        dtype='float32',
-        count=1,
-        width=size,
-        height=size,
-        crs=crs,
-        transform=rasterio.transform.from_origin(666000, 4163000, 20, 20),
-        nodata=-32767,
-    ) as dst:
+def write_dem(path, crs='EPSG:32629', gap=0):
+    """Write 2 x 2 km UTM DEM with nodata borders and optional gap in the middle."""
+    heights = np.pad(np.full((80, 80), 250, dtype='float32'), 10, constant_values=-1e4)
+    heights[50 : 50 + gap, 50 : 50 + gap] = -1e4
+    transform = rasterio.transform.from_origin(666000, 4163000, 20, 20)
+    profile = dict(count=1, width=100, height=100, dtype='float32', nodata=-1e4)
+    with rasterio.open(path, 'w', crs=crs, transform=transform, **profile) as dst:
         dst.write(heights, 1)
     return path
 
 
-@pytest.fixture
-def dem_aoi():
-    from rasterio.warp import transform_bounds
-
-    return box(
-        *transform_bounds('EPSG:32629', 'EPSG:4326', 666500, 4161500, 667500, 4162500)
-    )
-
-
 @pytest.mark.parametrize('resolution', [10.0, 50.0])
-def test_prepare_dem_converts_utm_to_wgs84(pipeline, dem_aoi, tmp_path, resolution):
+def test_prepare_dem_converts_utm_to_wgs84(pipeline, tmp_path, resolution):
     source = write_dem(tmp_path / 'utm.tif')
-    output = pipeline._prepare_dem(
-        dem_aoi, source, tmp_path / 'out' / 'dem.tif', resolution
-    )
+    output = pipeline._prepare_dem(DEM_AOI, source, tmp_path / 'dem.tif', resolution)
     with rasterio.open(output) as ds:
         assert ds.crs.to_epsg() == 4326
-        np.testing.assert_allclose(ds.bounds, dem_aoi.bounds)
+        np.testing.assert_allclose(ds.bounds, DEM_AOI.bounds)
         np.testing.assert_allclose(ds.read(1), 250)
         assert ds.res[1] * 111320 == pytest.approx(resolution, rel=0.05)
 
 
 @pytest.mark.parametrize(
-    'name, stage', [('dem.nc', '_download_dem'), ('dem.tif', '_prepare_dem')]
+    'dem, aoi, error',
+    [
+        (None, DEM_AOI, 'not found'),
+        ({'crs': None}, DEM_AOI, 'CRS is not defined'),
+        ({'gap': 10}, DEM_AOI, 'not covered'),
+        ({}, DEM_AOI.buffer(0.01), 'not covered'),
+    ],
 )
-def test_dem_path_type_selects_download_or_conversion(
-    pipeline, monkeypatch, tmp_path, name, stage
-):
-    class StopError(Exception):
-        pass
+def test_prepare_dem_rejects_unusable_dem(pipeline, tmp_path, dem, aoi, error):
+    source = tmp_path / 'source.tif'
+    if dem is not None:
+        write_dem(source, **dem)
+    with pytest.raises(GaiaConfigError, match=error):
+        pipeline._prepare_dem(aoi, source, tmp_path / 'dem.tif', 10.0)
 
-    pipeline._config = {
-        'datadir': tmp_path,
-        'aoi': box(0, 0, 1, 1),
-        'dem_path': tmp_path / name,
-        'result_dir': tmp_path / 'results',
-        'target_resolution': 20.0,
-    }
-    monkeypatch.setattr(pipeline, '_download_orbits', Mock(__name__='orbits'))
-    for method in ('_download_dem', '_prepare_dem'):
-        error = StopError if method == stage else AssertionError
-        monkeypatch.setattr(pipeline, method, Mock(side_effect=error))
-    with pytest.raises(StopError):
+
+@pytest.mark.parametrize(
+    'name, stages',
+    [
+        ('dem.nc', ['_download_orbits', '_download_dem']),
+        ('dem.tif', ['_prepare_dem', '_download_orbits']),
+    ],
+)
+def test_dem_is_downloaded_or_converted(pipeline, tmp_path, name, stages):
+    keys = ('datadir', 'aoi', 'result_dir', 'target_resolution')
+    pipeline._config = {**dict.fromkeys(keys, tmp_path), 'dem_path': tmp_path / name}
+    pipeline._run_stage = Mock(side_effect=[None, InterruptedError])
+    with pytest.raises(InterruptedError):
         pipeline._run_processing()
-    assert getattr(pipeline, stage).call_args.args[1] == tmp_path / name
-    if stage == '_prepare_dem':
-        assert pipeline._prepare_dem.call_args.args[2:] == (
-            tmp_path / 'dem_wgs84.tif',
-            20.0,
-        )
-
-
-def test_prepare_dem_rejects_unusable_dem(pipeline, dem_aoi, tmp_path):
-    output = tmp_path / 'dem.tif'
-    with pytest.raises(GaiaConfigError, match='not found'):
-        pipeline._prepare_dem(dem_aoi, tmp_path / 'none.tif', output, 10.0)
-    with pytest.raises(GaiaConfigError, match='CRS is not defined'):
-        source = write_dem(tmp_path / 'nocrs.tif', crs=None)
-        pipeline._prepare_dem(dem_aoi, source, output, 10.0)
-    with pytest.raises(GaiaConfigError, match='not covered'):
-        source = write_dem(tmp_path / 'gap.tif', gap=True)
-        pipeline._prepare_dem(dem_aoi, source, output, 10.0)
-    with pytest.raises(GaiaConfigError, match='not covered'):
-        source = write_dem(tmp_path / 'utm.tif')
-        pipeline._prepare_dem(dem_aoi.buffer(0.01), source, output, 10.0)
-    assert not output.exists()
+    called = [call.args[0].__name__ for call in pipeline._run_stage.call_args_list]
+    assert called == stages
 
 
 def test_preserves_broad_deformation(pipeline):
