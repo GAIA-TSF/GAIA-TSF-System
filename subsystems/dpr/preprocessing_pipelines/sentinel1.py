@@ -37,9 +37,6 @@ from lib.exceptions import GaiaConfigError, GaiaDataError
 
 
 class Sentinel1Pipeline(PreprocessingBasePipeline):
-    # approximate length of one degree of latitude in metres
-    METERS_PER_DEGREE = 111320
-
     metadata = {
         'title': 'Sentinel-1',
         'abstract': 'Anomaly detection for slope stability: preprocess Sentinel-1 data',
@@ -1530,14 +1527,12 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             y_coords = dem_match.coords['y'].values
             x_coords = dem_match.coords['x'].values
 
-            # Geodetic distance approximation (meters)
-            lat0 = np.nanmean(y_coords)
-            dy = abs(np.nanmedian(np.diff(y_coords))) * self.METERS_PER_DEGREE
-            dx = (
-                abs(np.nanmedian(np.diff(x_coords)))
-                * self.METERS_PER_DEGREE
-                * np.cos(np.deg2rad(lat0))
-            )
+            # Geodetic pixel size (meters)
+            geod, lat0 = Geod(ellps='WGS84'), np.nanmean(y_coords)
+            y_step = abs(np.nanmedian(np.diff(y_coords)))
+            x_step = abs(np.nanmedian(np.diff(x_coords)))
+            dy = geod.line_length([0, 0], [lat0 - y_step / 2, lat0 + y_step / 2])
+            dx = geod.line_length([0, x_step], [lat0, lat0])
 
             # Calculate slope on the underlying values
             arr = dem_match.ffill('x').bfill('x').values
