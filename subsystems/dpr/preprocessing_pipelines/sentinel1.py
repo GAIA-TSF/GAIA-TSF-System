@@ -15,6 +15,7 @@ import xarray as xr
 import rioxarray  # noqa: F401
 from shapely.geometry.polygon import Polygon
 from shapely.geometry import MultiPolygon
+from shapely.geometry.base import BaseGeometry
 import pandas as pd
 import requests_cache
 import openmeteo_requests
@@ -288,7 +289,13 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         # inconsistent tile shapes detected with GLO -> switching to SRTM
         Tiles().download_dem(aoi, filename=output_dem, provider='SRTM', skip_exist=True)
 
-    def _prepare_dem(self, aoi, source, output_dem, resolution):
+    def _prepare_dem(
+        self,
+        aoi: str | BaseGeometry,
+        source: Path,
+        output_dem: Path,
+        resolution: float,
+    ) -> Path:
         """Convert a project DEM to the WGS84 lon/lat grid required by PyGMTSAR.
 
         PyGMTSAR neither reprojects the DEM nor masks its nodata values. The DEM
@@ -302,7 +309,6 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :return: Path to output DEM file.
         :rtype: Path
         """
-        source, output_dem = Path(source), Path(output_dem)
         if not resolution > 0:
             raise GaiaConfigError(
                 f'target_resolution must be positive (got {resolution}).', self.logger
