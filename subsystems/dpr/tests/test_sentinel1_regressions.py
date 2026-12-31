@@ -38,6 +38,65 @@ def phase_grid(values):
     )
 
 
+DEM_AOI = box(-7.112, 37.587, -7.104, 37.593)
+
+
+def write_dem(path, crs='EPSG:32629', gap=0):
+    """Write 2 x 2 km UTM DEM with nodata borders and optional gap in the middle."""
+    heights = np.pad(np.full((80, 80), 250, dtype='float32'), 10, constant_values=-1e4)
+    heights[50 : 50 + gap, 50 : 50 + gap] = -1e4
+    transform = rasterio.transform.from_origin(666000, 4163000, 20, 20)
+    profile = dict(count=1, width=100, height=100, dtype='float32', nodata=-1e4)
+    with rasterio.open(path, 'w', crs=crs, transform=transform, **profile) as dst:
+        dst.write(heights, 1)
+    return path
+
+
+@pytest.mark.parametrize('resolution', [10.0, 50.0])
+def test_prepare_dem_converts_utm_to_wgs84(pipeline, tmp_path, resolution):
+    source = write_dem(tmp_path / 'utm.tif')
+    output = pipeline._prepare_dem(DEM_AOI, source, tmp_path / 'dem.tif', resolution)
+    with rasterio.open(output) as ds:
+        assert ds.crs.to_epsg() == 4326
+        np.testing.assert_allclose(ds.bounds, DEM_AOI.bounds)
+        np.testing.assert_allclose(ds.read(1), 250)
+        assert ds.res[1] * 111320 == pytest.approx(resolution, rel=0.05)
+
+
+@pytest.mark.parametrize(
+    'dem, aoi, error',
+    [
+        (None, DEM_AOI, 'not found'),
+        ({'crs': None}, DEM_AOI, 'CRS is not defined'),
+        ({'gap': 10}, DEM_AOI, 'not covered'),
+        ({}, DEM_AOI.buffer(0.01), 'not covered'),
+    ],
+)
+def test_prepare_dem_rejects_unusable_dem(pipeline, tmp_path, dem, aoi, error):
+    source = tmp_path / 'source.tif'
+    if dem is not None:
+        write_dem(source, **dem)
+    with pytest.raises(GaiaConfigError, match=error):
+        pipeline._prepare_dem(aoi, source, tmp_path / 'dem.tif', 10.0)
+
+
+@pytest.mark.parametrize(
+    'name, stages',
+    [
+        ('dem.nc', ['_download_orbits', '_download_dem']),
+        ('dem.tif', ['_prepare_dem', '_download_orbits']),
+    ],
+)
+def test_dem_is_downloaded_or_converted(pipeline, tmp_path, name, stages):
+    keys = ('datadir', 'aoi', 'result_dir', 'target_resolution')
+    pipeline._config = {**dict.fromkeys(keys, tmp_path), 'dem_path': tmp_path / name}
+    pipeline._run_stage = Mock(side_effect=[None, InterruptedError])
+    with pytest.raises(InterruptedError):
+        pipeline._run_processing()
+    called = [call.args[0].__name__ for call in pipeline._run_stage.call_args_list]
+    assert called == stages
+
+
 def test_preserves_broad_deformation(pipeline):
     y, x = np.mgrid[-1:1:40j, -1:1:40j]
     bowl = 5 * np.exp(-(x * x + y * y))

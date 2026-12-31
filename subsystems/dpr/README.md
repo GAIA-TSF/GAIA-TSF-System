@@ -47,6 +47,16 @@ The results are stored in the `results` directory, which contains both
 displacement and velocity data as well as environmental and risk
 databases in CSV format.
 
+The `dem_path` parameter defines the DEM to be used:
+
+- NetCDF (`.nc`): WGS84 DEM used as is; if the file does not exist, the SRTM
+  DEM is downloaded there.
+- Other rasters (e.g. GeoTIFF): your own DEM in any CRS (e.g. UTM). The file
+  must exist. It is converted to WGS84, resampled to `target_resolution`
+  (metres, default 10) and stored as `dem_wgs84.tif` in `datadir`. Heights
+  must be in metres above the geoid (not the ellipsoid), and the DEM must
+  cover the whole AOI bounding box without gaps.
+
 `Sentinel1Pipeline` uses a Dask Cluster for its computations. The
 parameters for this Dask Cluster can be configured in the global
 `config.yaml` file (`dask_parameters` section). These should be

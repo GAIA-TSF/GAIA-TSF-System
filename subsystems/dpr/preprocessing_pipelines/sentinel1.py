@@ -21,7 +21,7 @@ import openmeteo_requests
 from timezonefinder import TimezoneFinder
 from retry_requests import retry
 from shapely.wkt import loads
-from pyproj import Transformer
+from pyproj import Geod, Transformer
 import rasterio
 from rasterio.crs import CRS
 from rasterio.warp import calculate_default_transform, reproject, Resampling
@@ -51,7 +51,9 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             },
             'dem_path': {
                 'dtype': PosixPath,
-                'description': 'Path where the DEM file will be downloaded and later used',
+                'description': 'Path to the DEM file. NetCDF (.nc): WGS84 DEM used as is, SRTM is downloaded '
+                'there if the file does not exist. Other rasters (e.g. GeoTIFF): existing DEM in any CRS, '
+                'heights in metres above the geoid, must fully cover the AOI bounding box',
             },
             'landmask_path': {
                 'dtype': PosixPath,
@@ -145,6 +147,11 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 'dtype': int,
                 'required': False,
                 'description': 'Target CRS of the output raster files',
+            },
+            'target_resolution': {
+                'dtype': float,
+                'default': 10.0,
+                'description': 'Pixel size (m) to which a project DEM is resampled',
             },
         },
     }
@@ -271,9 +278,87 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :return: None
         """
         self._backup_outdated(output_dem, aoi)
-        self.logger.info('Downloading DEM for AOI.')
+        if output_dem.exists():
+            self.logger.info(f'Reusing existing DEM file: {output_dem}')
+        else:
+            self.logger.info(f'Downloading SRTM DEM for AOI to {output_dem}')
         # inconsistent tile shapes detected with GLO -> switching to SRTM
         Tiles().download_dem(aoi, filename=output_dem, provider='SRTM', skip_exist=True)
+
+    def _prepare_dem(
+        self,
+        aoi: str | Polygon,
+        source: Path,
+        output_dem: Path,
+        resolution: float,
+    ) -> Path:
+        """Convert a project DEM to the WGS84 lon/lat grid required by PyGMTSAR.
+
+        PyGMTSAR neither reprojects the DEM nor masks its nodata values. The DEM
+        is cropped to the AOI bounding box, as the downloaded SRTM DEM is. Heights
+        must be above the geoid: PyGMTSAR adds the EGM96 geoid when loading.
+
+        :param str | Polygon aoi: WKT string or Shapely Polygon representing the area of interest.
+        :param Path source: Path to the project DEM in any CRS.
+        :param Path output_dem: Path to output GeoTIFF file (EPSG:4326).
+        :param float resolution: Approximate output pixel size in metres.
+        :return: Path to output DEM file.
+        :rtype: Path
+        """
+        if not resolution > 0:
+            raise GaiaConfigError(
+                f'target_resolution must be positive (got {resolution}).', self.logger
+            )
+        if not source.is_file():
+            raise GaiaConfigError(f'DEM file not found: {source}', self.logger)
+        west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
+        # AOI size in metres
+        geod, lat = Geod(ellps='WGS84'), (south + north) / 2
+        width = math.ceil(geod.line_length([west, east], [lat, lat]) / resolution)
+        height = math.ceil(geod.line_length([west, west], [south, north]) / resolution)
+
+        src = gdal.Open(str(source))
+        srs = src.GetSpatialRef()
+        if srs is None:
+            raise GaiaConfigError(f'DEM {source}: CRS is not defined.', self.logger)
+        _, dx, _, _, _, dy = src.GetGeoTransform()
+        self.logger.info(
+            f'Project DEM: {source} (CRS: {srs.GetName()}, '
+            f'pixel size: {abs(dx):g} x {abs(dy):g}, '
+            f'nodata: {src.GetRasterBand(1).GetNoDataValue()})'
+        )
+
+        output_dem.parent.mkdir(parents=True, exist_ok=True)
+        ds = gdal.Warp(
+            str(output_dem),
+            src,
+            srcBands=[1],
+            dstSRS='EPSG:4326',
+            outputBounds=(west, south, east, north),
+            width=width,
+            height=height,
+            resampleAlg='bilinear',
+            overviewLevel='NONE',  # use full resolution source
+            dstNodata=np.nan,
+            outputType=gdal.GDT_Float32,
+            creationOptions=['COMPRESS=DEFLATE'],
+        )
+        dem = ds.ReadAsArray()
+        src = ds = None  # close the files
+
+        missing = float(np.isnan(dem).mean())
+        if missing > 0:
+            output_dem.unlink()
+            raise GaiaConfigError(
+                f'DEM {source}: {missing:.1%} of the AOI bounding box is not covered '
+                'or has nodata values.',
+                self.logger,
+            )
+        self.logger.info(
+            f'Project DEM converted to WGS84: {output_dem} (~{resolution:g} m, '
+            f'heights {dem.min():.1f} to {dem.max():.1f} m)'
+        )
+        return output_dem
 
     def _download_landmask(self, aoi, output_landmask):
         """Download landmask.
@@ -612,6 +697,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :return: None
         """
         self.logger.info('Loading DEM and landmask to reframed Sentinel-1 data.')
+        self.logger.info(f'DEM file to be used: {dem}')
         self.sbas.load_dem(str(dem), aoi)
         self.sbas.load_landmask(str(landmask))
 
@@ -1441,14 +1527,12 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             y_coords = dem_match.coords['y'].values
             x_coords = dem_match.coords['x'].values
 
-            # Geodetic distance approximation (meters)
-            lat0 = np.nanmean(y_coords)
-            dy = abs(np.nanmedian(np.diff(y_coords))) * 111320.0
-            dx = (
-                abs(np.nanmedian(np.diff(x_coords)))
-                * 111320.0
-                * np.cos(np.deg2rad(lat0))
-            )
+            # Geodetic pixel size (meters)
+            geod, lat0 = Geod(ellps='WGS84'), np.nanmean(y_coords)
+            y_step = abs(np.nanmedian(np.diff(y_coords)))
+            x_step = abs(np.nanmedian(np.diff(x_coords)))
+            dy = geod.line_length([0, 0], [lat0 - y_step / 2, lat0 + y_step / 2])
+            dx = geod.line_length([0, x_step], [lat0, lat0])
 
             # Calculate slope on the underlying values
             arr = dem_match.ffill('x').bfill('x').values
@@ -2282,8 +2366,21 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             )
 
         step = self._run_stage
+        dem_path = self._config['dem_path']
+        convert_dem = dem_path.suffix.lower() != '.nc'
+        if convert_dem:
+            # first stage: fail before any download if the DEM is unusable; stored
+            # in datadir (as the SRTM DEM), workdir is reset when stacking scenes
+            dem_path = step(
+                self._prepare_dem,
+                self._config['aoi'],
+                dem_path,
+                Path(self._config['datadir']) / 'dem_wgs84.tif',
+                self._config['target_resolution'],
+            )
         step(self._download_orbits, self._config['datadir'])
-        step(self._download_dem, self._config['aoi'], self._config['dem_path'])
+        if not convert_dem:
+            step(self._download_dem, self._config['aoi'], dem_path)
         step(
             self._download_landmask, self._config['aoi'], self._config['landmask_path']
         )
@@ -2293,7 +2390,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         step(
             self._load_dem_and_landmask,
             self._config['aoi'],
-            self._config['dem_path'],
+            dem_path,
             self._config['landmask_path'],
         )
         step(self._align_images)
