@@ -15,7 +15,6 @@ import xarray as xr
 import rioxarray  # noqa: F401
 from shapely.geometry.polygon import Polygon
 from shapely.geometry import MultiPolygon
-from shapely.geometry.base import BaseGeometry
 import pandas as pd
 import requests_cache
 import openmeteo_requests
@@ -291,7 +290,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
 
     def _prepare_dem(
         self,
-        aoi: str | BaseGeometry,
+        aoi: str | Polygon,
         source: Path,
         output_dem: Path,
         resolution: float,
@@ -302,7 +301,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         is cropped to the AOI bounding box, as the downloaded SRTM DEM is. Heights
         must be above the geoid: PyGMTSAR adds the EGM96 geoid when loading.
 
-        :param str | BaseGeometry aoi: WKT string or Shapely Polygon representing the area of interest.
+        :param str | Polygon aoi: WKT string or Shapely Polygon representing the area of interest.
         :param Path source: Path to the project DEM in any CRS.
         :param Path output_dem: Path to output GeoTIFF file (EPSG:4326).
         :param float resolution: Approximate output pixel size in metres.
