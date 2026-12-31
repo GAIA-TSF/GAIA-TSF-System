@@ -326,11 +326,6 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 f'Project DEM: {source} (CRS: {src.crs.to_string()}, '
                 f'pixel size: {src.res[0]:g} x {src.res[1]:g}, nodata: {src.nodata})'
             )
-            src_transform, _, _ = calculate_default_transform(
-                src.crs, 'EPSG:4326', src.width, src.height, *src.bounds
-            )
-            # average all the source pixels when downsampling
-            finer = abs(src_transform.e) < dlat
             reproject(
                 source=rasterio.band(src, 1),
                 destination=dem,
@@ -338,7 +333,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 dst_transform=transform,
                 dst_crs='EPSG:4326',
                 dst_nodata=np.nan,
-                resampling=Resampling.average if finer else Resampling.bilinear,
+                resampling=Resampling.bilinear,
             )
 
         missing = float(np.isnan(dem).mean())
