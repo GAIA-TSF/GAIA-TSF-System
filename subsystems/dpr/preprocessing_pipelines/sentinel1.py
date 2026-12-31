@@ -37,6 +37,9 @@ from lib.exceptions import GaiaConfigError, GaiaDataError
 
 
 class Sentinel1Pipeline(PreprocessingBasePipeline):
+    # approximate length of one degree of latitude in metres
+    METERS_PER_DEGREE = 111320
+
     metadata = {
         'title': 'Sentinel-1',
         'abstract': 'Anomaly detection for slope stability: preprocess Sentinel-1 data',
@@ -307,7 +310,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         if not source.is_file():
             raise GaiaConfigError(f'DEM file not found: {source}', self.logger)
         west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
-        dlat = resolution / 111320
+        dlat = resolution / self.METERS_PER_DEGREE
         dlon = dlat / math.cos(math.radians((south + north) / 2))
         width = math.ceil((east - west) / dlon)
         height = math.ceil((north - south) / dlat)
@@ -1536,10 +1539,10 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
 
             # Geodetic distance approximation (meters)
             lat0 = np.nanmean(y_coords)
-            dy = abs(np.nanmedian(np.diff(y_coords))) * 111320.0
+            dy = abs(np.nanmedian(np.diff(y_coords))) * self.METERS_PER_DEGREE
             dx = (
                 abs(np.nanmedian(np.diff(x_coords)))
-                * 111320.0
+                * self.METERS_PER_DEGREE
                 * np.cos(np.deg2rad(lat0))
             )
 
