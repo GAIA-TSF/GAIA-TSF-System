@@ -314,10 +314,6 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         dlon = dlat / math.cos(math.radians((south + north) / 2))
         width = math.ceil((east - west) / dlon)
         height = math.ceil((north - south) / dlat)
-        transform = rasterio.transform.from_bounds(
-            west, south, east, north, width, height
-        )
-        dem = np.full((height, width), np.nan, dtype='float32')
 
         with rasterio.open(source) as src:
             if src.crs is None:
@@ -326,39 +322,33 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
                 f'Project DEM: {source} (CRS: {src.crs.to_string()}, '
                 f'pixel size: {src.res[0]:g} x {src.res[1]:g}, nodata: {src.nodata})'
             )
-            reproject(
-                source=rasterio.band(src, 1),
-                destination=dem,
-                src_nodata=src.nodata,
-                dst_transform=transform,
-                dst_crs='EPSG:4326',
-                dst_nodata=np.nan,
-                resampling=Resampling.bilinear,
-            )
+
+        output_dem.parent.mkdir(parents=True, exist_ok=True)
+        ds = gdal.Warp(
+            str(output_dem),
+            str(source),
+            srcBands=[1],
+            dstSRS='EPSG:4326',
+            outputBounds=(west, south, east, north),
+            width=width,
+            height=height,
+            resampleAlg='bilinear',
+            overviewLevel='NONE',  # use full resolution source
+            dstNodata=np.nan,
+            outputType=gdal.GDT_Float32,
+            creationOptions=['COMPRESS=DEFLATE'],
+        )
+        dem = ds.ReadAsArray()
+        ds = None  # close the file
 
         missing = float(np.isnan(dem).mean())
         if missing > 0:
+            output_dem.unlink()
             raise GaiaConfigError(
                 f'DEM {source}: {missing:.1%} of the AOI bounding box is not covered '
                 'or has nodata values.',
                 self.logger,
             )
-
-        output_dem.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
-            output_dem,
-            'w',
-            driver='GTiff',
-            dtype='float32',
-            count=1,
-            width=width,
-            height=height,
-            crs='EPSG:4326',
-            transform=transform,
-            nodata=np.nan,
-            compress='deflate',
-        ) as dst:
-            dst.write(dem, 1)
         self.logger.info(
             f'Project DEM converted to WGS84: {output_dem} (~{resolution:g} m, '
             f'heights {dem.min():.1f} to {dem.max():.1f} m)'
