@@ -315,18 +315,21 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         width = math.ceil((east - west) / dlon)
         height = math.ceil((north - south) / dlat)
 
-        with rasterio.open(source) as src:
-            if src.crs is None:
-                raise GaiaConfigError(f'DEM {source}: CRS is not defined.', self.logger)
-            self.logger.info(
-                f'Project DEM: {source} (CRS: {src.crs.to_string()}, '
-                f'pixel size: {src.res[0]:g} x {src.res[1]:g}, nodata: {src.nodata})'
-            )
+        src = gdal.Open(str(source))
+        srs = src.GetSpatialRef()
+        if srs is None:
+            raise GaiaConfigError(f'DEM {source}: CRS is not defined.', self.logger)
+        _, dx, _, _, _, dy = src.GetGeoTransform()
+        self.logger.info(
+            f'Project DEM: {source} (CRS: {srs.GetName()}, '
+            f'pixel size: {abs(dx):g} x {abs(dy):g}, '
+            f'nodata: {src.GetRasterBand(1).GetNoDataValue()})'
+        )
 
         output_dem.parent.mkdir(parents=True, exist_ok=True)
         ds = gdal.Warp(
             str(output_dem),
-            str(source),
+            src,
             srcBands=[1],
             dstSRS='EPSG:4326',
             outputBounds=(west, south, east, north),
@@ -339,7 +342,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
             creationOptions=['COMPRESS=DEFLATE'],
         )
         dem = ds.ReadAsArray()
-        ds = None  # close the file
+        src = ds = None  # close the files
 
         missing = float(np.isnan(dem).mean())
         if missing > 0:
