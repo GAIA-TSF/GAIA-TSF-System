@@ -47,7 +47,10 @@ def test_logs_dem_file(pipeline, monkeypatch, tmp_path):
     aoi = box(0, 0, 1, 1)
 
     pipeline._download_dem(aoi, dem)
-    dem.touch()
+    centers = np.arange(0.05, 1, 0.1)
+    xr.DataArray(
+        np.ones((10, 10)), coords={'lat': centers, 'lon': centers}, name='z'
+    ).to_netcdf(dem)
     pipeline._download_dem(aoi, dem)
     pipeline._load_dem_and_landmask(aoi, dem, tmp_path / 'landmask.nc')
 
@@ -532,3 +535,18 @@ def test_coordinate_mismatch_fails_before_inversion(pipeline):
     with pytest.raises(GaiaDataError, match='align'):
         pipeline._compute_displacement()
     pipeline.sbas.lstsq.assert_not_called()
+
+
+def test_dem_not_covering_aoi_is_moved_aside(pipeline, tmp_path):
+    path = tmp_path / 'dem.nc'
+    lat, lon = np.arange(0.05, 1, 0.1), np.arange(0.05, 2, 0.1)
+    xr.DataArray(
+        np.ones((lat.size, lon.size)), coords={'lat': lat, 'lon': lon}, name='z'
+    ).to_netcdf(path)
+
+    pipeline._backup_outdated(path, box(0, 0, 2, 1))
+    assert path.exists()
+
+    pipeline._backup_outdated(path, box(0, 0, 2, 1.5))
+    assert not path.exists()
+    assert len(list(tmp_path.glob('dem.nc.*.bak'))) == 1

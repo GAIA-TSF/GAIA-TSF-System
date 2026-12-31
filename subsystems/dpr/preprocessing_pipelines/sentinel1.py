@@ -246,6 +246,30 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         )
         S1.download_orbits(datadir, s1)
 
+    def _backup_outdated(self, path, aoi):
+        """Move aside an existing DEM or landmask which does not cover the AOI.
+
+        :param Path path: Path to NetCDF file (WGS84).
+        :param str | BaseGeometry aoi: WKT string or Shapely Polygon representing the area of interest.
+        :return: None
+        """
+        if not path.exists():
+            return
+        west, south, east, north = (loads(aoi) if isinstance(aoi, str) else aoi).bounds
+        with rasterio.open(path) as src:
+            left, bottom, right, top = src.bounds
+            dx, dy = src.res
+        # downloaded files are cropped to the AOI: up to one pixel may be missing
+        if (
+            left > west + dx
+            or right < east - dx
+            or bottom > south + dy
+            or top < north - dy
+        ):
+            backup = path.with_name(f'{path.name}.{datetime.now():%Y%m%dT%H%M%S}.bak')
+            path.rename(backup)
+            self.logger.warning(f'{path} does not cover the AOI, moved to {backup}')
+
     def _download_dem(self, aoi, output_dem):
         """Download DEM.
 
@@ -253,7 +277,8 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :param Path output_dem: Path to output DEM file.
         :return: None
         """
-        if Path(output_dem).exists():
+        self._backup_outdated(output_dem, aoi)
+        if output_dem.exists():
             self.logger.info(f'Reusing existing DEM file: {output_dem}')
         else:
             self.logger.info(f'Downloading SRTM DEM for AOI to {output_dem}')
@@ -349,6 +374,7 @@ class Sentinel1Pipeline(PreprocessingBasePipeline):
         :param Path output_landmask: Path to output landmask file.
         :return: None
         """
+        self._backup_outdated(output_landmask, aoi)
         self.logger.info('Downloading landmask for AOI.')
         Tiles().download_landmask(
             aoi, filename=output_landmask, skip_exist=True
